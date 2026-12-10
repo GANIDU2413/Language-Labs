@@ -1,16 +1,45 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Image from 'next/image'
-import { getCollection, getDocument } from '@/lib/firestore'
+import { apiFetch } from '@/lib/apiClient'
 import { getYouTubeId } from '@/lib/utils'
 import { useAuth } from '@/hooks/useAuth'
 import ErrorState from '@/components/ui/ErrorState'
 import ResourceCard from '@/components/layout/ResourceCard'
 import { assignCardStyles } from '@/lib/resourceStyles'
-import type { Lab, Resource } from '@/types'
+import type { ResourceType } from '@/types'
 
 type CategoryTab = 'all' | 'youtube' | 'pdf' | 'text'
+
+interface StudentResourceItem {
+  id: string
+  title: string
+  description?: string
+  type: ResourceType
+  isFree: boolean
+  unlockWeek?: number
+  fileUrl?: string
+  youtubeUrl?: string
+  thumbnailUrl?: string
+  thumbnailImage?: string
+  content?: string
+  isLocked: boolean
+  createdAtMillis: number
+}
+
+interface StudentResourcesResponse {
+  lab: {
+    id: string
+    name: string
+    labTypeId: string | null
+    labTypeName: string | null
+    status: string
+  } | null
+  currentWeek: number
+  labResources: StudentResourceItem[]
+  freeResources: StudentResourceItem[]
+}
 
 const categoryTabs: { id: CategoryTab; label: string; icon: string }[] = [
   { id: 'all', label: 'All Resources', icon: '📚' },
@@ -18,22 +47,6 @@ const categoryTabs: { id: CategoryTab; label: string; icon: string }[] = [
   { id: 'pdf', label: 'PDF Uploads', icon: '📄' },
   { id: 'text', label: 'Text Posts', icon: '📝' },
 ]
-
-/** Current week of the lab: days since start / 7, rounded up (0 before start) */
-function currentWeekOf(lab: Lab): number {
-  const days = Math.floor(
-    (Date.now() - lab.startDate.toMillis()) / (1000 * 60 * 60 * 24)
-  )
-  if (days < 0) return 0
-  return Math.min(Math.ceil((days + 1) / 7), 16)
-}
-
-function getTimestampMillis(r: Resource): number {
-  if (!r.createdAt) return 0
-  if (typeof r.createdAt.toMillis === 'function') return r.createdAt.toMillis()
-  if (r.createdAt instanceof Date) return r.createdAt.getTime()
-  return 0
-}
 
 /**
  * YouTube Video card styled exactly like the "Inside the Lab" section on the homepage
@@ -43,7 +56,7 @@ function VideoResourceCard({
   isLocked = false,
   unlockWeek,
 }: {
-  video: Resource
+  video: StudentResourceItem
   isLocked?: boolean
   unlockWeek?: number
 }) {
@@ -155,51 +168,31 @@ function SectionLoadingSkeleton() {
 }
 
 export default function StudentResourcesPage() {
-  const { user } = useAuth()
-  const [resources, setResources] = useState<Resource[] | null>(null)
-  const [lab, setLab] = useState<Lab | null>(null)
+  const { user, firebaseUser } = useAuth()
+  const [data, setData] = useState<StudentResourcesResponse | null>(null)
   const [activeTab, setActiveTab] = useState<CategoryTab>('all')
-  const [fetchError, setFetchError] = useState(false)
+  const [fetchError, setFetchError] = useState('')
 
-  function loadData() {
-    if (!user) return
-    setFetchError(false)
-    setResources(null)
-
-    Promise.all([
-      getCollection<Resource>('resources'),
-      user.enrolledLabId
-        ? getDocument<Lab>('labs', user.enrolledLabId)
-        : Promise.resolve(null),
-    ])
-      .then(([all, labDoc]) => {
-        setResources(
-          all.sort((a, b) => getTimestampMillis(b) - getTimestampMillis(a))
-        )
-        setLab(labDoc)
-      })
-      .catch(() => setFetchError(true))
-  }
+  const loadData = useCallback(async () => {
+    if (!user || !firebaseUser) return
+    try {
+      const res = await apiFetch<StudentResourcesResponse>('/api/student/resources')
+      setFetchError('')
+      setData(res)
+    } catch (err) {
+      setFetchError(
+        err instanceof Error ? err.message : 'Failed to load resources.'
+      )
+    }
+  }, [user, firebaseUser])
 
   useEffect(() => {
-    loadData()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.uid, user?.enrolledLabId])
+    void Promise.resolve().then(() => loadData())
+  }, [loadData, user?.enrolledLabId])
 
-  const currentWeek = useMemo(() => {
-    if (!lab) return 0
-    if (lab.status === 'completed') return 16
-    return Math.max(
-      lab.currentWeek ?? 1,
-      (lab.weekCompleted ?? 0) + 1,
-      currentWeekOf(lab)
-    )
-  }, [lab])
-
-  // Partition resources into Lab Materials vs Free Resources
   const { labVideos, labPdfs, labTexts, freeVideos, freePdfs, freeTexts } =
     useMemo(() => {
-      if (!resources) {
+      if (!data) {
         return {
           labVideos: [],
           labPdfs: [],
@@ -210,33 +203,15 @@ export default function StudentResourcesPage() {
         }
       }
 
-      // Lab materials: !r.isFree and belongs to student's lab
-      const labItems = resources.filter(
-        (r) =>
-          !r.isFree &&
-          (!user?.enrolledLabId || !r.labId || r.labId === user.enrolledLabId)
-      )
+      const lVideos = data.labResources.filter((r) => r.type === 'youtube')
+      const lPdfs = data.labResources.filter((r) => r.type === 'pdf')
+      const lTexts = data.labResources.filter((r) => r.type === 'text')
 
-      // Sort lab items by unlockWeek
-      labItems.sort((a, b) => (a.unlockWeek ?? 1) - (b.unlockWeek ?? 1))
-
-      const lVideos = labItems.filter(
+      const fVideos = data.freeResources.filter(
         (r) => r.type === 'youtube' && Boolean(r.youtubeUrl)
       )
-      const lPdfs = labItems.filter((r) => r.type === 'pdf')
-      const lTexts = labItems.filter((r) => r.type === 'text')
-
-      // Free resources: isFree === true
-      const freeItems = resources.filter((r) => r.isFree)
-      freeItems.sort(
-        (a, b) => getTimestampMillis(b) - getTimestampMillis(a)
-      )
-
-      const fVideos = freeItems.filter(
-        (r) => r.type === 'youtube' && Boolean(r.youtubeUrl)
-      )
-      const fPdfs = freeItems.filter((r) => r.type === 'pdf')
-      const fTexts = freeItems.filter((r) => r.type === 'text')
+      const fPdfs = data.freeResources.filter((r) => r.type === 'pdf')
+      const fTexts = data.freeResources.filter((r) => r.type === 'text')
 
       return {
         labVideos: lVideos,
@@ -246,9 +221,8 @@ export default function StudentResourcesPage() {
         freePdfs: fPdfs,
         freeTexts: fTexts,
       }
-    }, [resources, user?.enrolledLabId])
+    }, [data])
 
-  // Style cards dynamically with random colors and character images
   const styledLabPdfs = useMemo(() => assignCardStyles(labPdfs), [labPdfs])
   const styledLabTexts = useMemo(
     () =>
@@ -274,12 +248,12 @@ export default function StudentResourcesPage() {
   if (fetchError) {
     return (
       <div className="px-4 py-8 sm:px-8">
-        <ErrorState onRetry={loadData} />
+        <ErrorState message={fetchError} onRetry={loadData} />
       </div>
     )
   }
 
-  if (!resources || !user) {
+  if (!data || !user) {
     return (
       <div className="px-4 py-8 sm:px-8">
         <div className="h-8 w-48 rounded bg-blue-light/80 animate-pulse" />
@@ -288,6 +262,7 @@ export default function StudentResourcesPage() {
     )
   }
 
+  const { lab, currentWeek } = data
   const showYoutube = activeTab === 'all' || activeTab === 'youtube'
   const showPdf = activeTab === 'all' || activeTab === 'pdf'
   const showText = activeTab === 'all' || activeTab === 'text'
@@ -312,7 +287,7 @@ export default function StudentResourcesPage() {
           </h1>
           <p className="mt-1 text-sm text-gray-500">
             {lab
-              ? `You are currently in Week ${Math.max(currentWeek, 1)} of ${lab.name}.`
+              ? `You are currently in Week ${Math.max(currentWeek, 1)} of ${lab.name}${lab.labTypeName ? ` (${lab.labTypeName})` : ''}.`
               : 'Lab and free learning materials for your English fluency journey.'}
           </p>
         </div>
@@ -337,9 +312,7 @@ export default function StudentResourcesPage() {
         </div>
       </div>
 
-      {/* ========================================================================= */}
-      {/* 1. HEADING: YOUR LAB MATERIALS 🧪                                         */}
-      {/* ========================================================================= */}
+      {/* 1. YOUR LAB MATERIALS */}
       <section className="mt-10">
         <div className="flex items-center justify-between border-b border-blue-light/60 pb-3">
           <div className="flex items-center gap-2.5">
@@ -351,7 +324,7 @@ export default function StudentResourcesPage() {
                 Your Lab Materials
               </h2>
               <p className="text-xs text-gray-500">
-                Exclusive course materials that unlock with your weekly lab sessions.
+                Exclusive course materials for your booked lab that unlock weekly.
               </p>
             </div>
           </div>
@@ -386,17 +359,14 @@ export default function StudentResourcesPage() {
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-                    {labVideos.map((video) => {
-                      const isLocked = (video.unlockWeek ?? 1) > currentWeek
-                      return (
-                        <VideoResourceCard
-                          key={video.id}
-                          video={video}
-                          isLocked={isLocked}
-                          unlockWeek={video.unlockWeek}
-                        />
-                      )
-                    })}
+                    {labVideos.map((video) => (
+                      <VideoResourceCard
+                        key={video.id}
+                        video={video}
+                        isLocked={video.isLocked}
+                        unlockWeek={video.unlockWeek}
+                      />
+                    ))}
                   </div>
                 )}
               </div>
@@ -425,23 +395,20 @@ export default function StudentResourcesPage() {
                   </p>
                 ) : (
                   <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-3 lg:gap-5 justify-items-center">
-                    {styledLabPdfs.map((resource) => {
-                      const isLocked = (resource.unlockWeek ?? 1) > currentWeek
-                      return (
-                        <ResourceCard
-                          key={resource.id}
-                          title={resource.title}
-                          description={resource.description}
-                          type={resource.type}
-                          url={resource.fileUrl}
-                          content={resource.content}
-                          thumbnailImage={resource.assignedImage}
-                          cardColor={resource.cardColor}
-                          isLocked={isLocked}
-                          unlockWeek={resource.unlockWeek}
-                        />
-                      )
-                    })}
+                    {styledLabPdfs.map((resource) => (
+                      <ResourceCard
+                        key={resource.id}
+                        title={resource.title}
+                        description={resource.description}
+                        type={resource.type}
+                        url={resource.fileUrl}
+                        content={resource.content}
+                        thumbnailImage={resource.assignedImage}
+                        cardColor={resource.cardColor}
+                        isLocked={resource.isLocked}
+                        unlockWeek={resource.unlockWeek}
+                      />
+                    ))}
                   </div>
                 )}
               </div>
@@ -470,23 +437,20 @@ export default function StudentResourcesPage() {
                   </p>
                 ) : (
                   <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-3 lg:gap-5 justify-items-center">
-                    {styledLabTexts.map((resource) => {
-                      const isLocked = (resource.unlockWeek ?? 1) > currentWeek
-                      return (
-                        <ResourceCard
-                          key={resource.id}
-                          title={resource.title}
-                          description={resource.description}
-                          type={resource.type}
-                          url={resource.fileUrl}
-                          content={resource.content}
-                          thumbnailImage={resource.assignedImage}
-                          cardColor={resource.cardColor}
-                          isLocked={isLocked}
-                          unlockWeek={resource.unlockWeek}
-                        />
-                      )
-                    })}
+                    {styledLabTexts.map((resource) => (
+                      <ResourceCard
+                        key={resource.id}
+                        title={resource.title}
+                        description={resource.description}
+                        type={resource.type}
+                        url={resource.fileUrl}
+                        content={resource.content}
+                        thumbnailImage={resource.assignedImage}
+                        cardColor={resource.cardColor}
+                        isLocked={resource.isLocked}
+                        unlockWeek={resource.unlockWeek}
+                      />
+                    ))}
                   </div>
                 )}
               </div>
@@ -495,9 +459,7 @@ export default function StudentResourcesPage() {
         )}
       </section>
 
-      {/* ========================================================================= */}
-      {/* 2. HEADING: FREE RESOURCES 🌍                                             */}
-      {/* ========================================================================= */}
+      {/* 2. FREE RESOURCES */}
       <section className="mt-14 pt-8 border-t border-blue-light">
         <div className="flex items-center justify-between border-b border-blue-light/60 pb-3">
           <div className="flex items-center gap-2.5">
@@ -521,7 +483,6 @@ export default function StudentResourcesPage() {
           </p>
         ) : (
           <div className="mt-6 space-y-10">
-            {/* Part 1: YouTube Videos */}
             {showYoutube && (
               <div>
                 <div className="mb-4 flex items-center justify-between">
@@ -552,7 +513,6 @@ export default function StudentResourcesPage() {
               </div>
             )}
 
-            {/* Part 2: PDF Uploads */}
             {showPdf && (
               <div>
                 <div className="mb-4 flex items-center justify-between">
@@ -592,7 +552,6 @@ export default function StudentResourcesPage() {
               </div>
             )}
 
-            {/* Part 3: Text Posts */}
             {showText && (
               <div>
                 <div className="mb-4 flex items-center justify-between">

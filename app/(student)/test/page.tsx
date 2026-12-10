@@ -1,27 +1,25 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Timestamp } from 'firebase/firestore'
-import { addDocument, getCollection, updateDocument } from '@/lib/firestore'
+import { apiFetch } from '@/lib/apiClient'
 import { useAuth } from '@/hooks/useAuth'
 import { clearMediaCache, useMediaPreloader } from '@/hooks/useMediaPreloader'
-import TestRules from '@/components/test/TestRules'
-import ReadingSection from '@/components/test/ReadingSection'
-import VocabularySection from '@/components/test/VocabularySection'
-import ListeningSection from '@/components/test/ListeningSection'
+import TestRules, { type TestLabTypeOption } from '@/components/test/TestRules'
+import ReadingSection, {
+  type StudentReadingQuestion,
+} from '@/components/test/ReadingSection'
+import VocabularySection, {
+  type StudentVocabularyQuestion,
+} from '@/components/test/VocabularySection'
+import ListeningSection, {
+  type StudentListeningQuestion,
+} from '@/components/test/ListeningSection'
 import SpeakingSection from '@/components/test/SpeakingSection'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
 import Button from '@/components/ui/Button'
-import type {
-  ListeningQuestion,
-  ReadingQuestion,
-  TestAnswer,
-  TestQuestions,
-  TestResult,
-  VocabularyQuestion,
-} from '@/types'
+import type { SpeakingQuestion, TestAnswer } from '@/types'
 
 type Stage =
   | 'rules'
@@ -41,42 +39,22 @@ const stageLabels: Record<QuestionStage, string> = {
   speaking: '🎙️ Speaking',
 }
 
-// ---------------------------------------------------------------------------
-// Scoring — percentages, comparing collected answers to the question bank
-// ---------------------------------------------------------------------------
-
-function scoreReading(questions: ReadingQuestion[], answers: TestAnswer[]) {
-  const flat = questions.flatMap((passage) => passage.questions)
-  const correct = answers.filter((answer) => {
-    const question = flat.find((q) => q.id === answer.questionId)
-    return question?.correctIndex === answer.selectedAnswer
-  }).length
-  return flat.length ? Math.round((correct / flat.length) * 100) : 0
+interface TestInitResponse {
+  labTypes: TestLabTypeOption[]
+  selectedEnglishTestTypeId: string | null
+  isLocked: boolean
+  listening: StudentListeningQuestion[]
+  hasSpeaking: boolean
+  hasQuestionBank: boolean
 }
 
-function scoreVocabulary(
-  questions: VocabularyQuestion[],
-  answers: TestAnswer[]
-) {
-  const correct = answers.filter((answer) => {
-    const question = questions.find((q) => q.id === answer.questionId)
-    return question?.correctAnswer === answer.selectedAnswer
-  }).length
-  return questions.length ? Math.round((correct / questions.length) * 100) : 0
+interface ActiveTestQuestions {
+  englishTestTypeId: string
+  reading: StudentReadingQuestion[]
+  vocabulary: StudentVocabularyQuestion[]
+  listening: StudentListeningQuestion[]
+  speaking: SpeakingQuestion
 }
-
-function scoreListening(
-  questions: ListeningQuestion[],
-  answers: TestAnswer[]
-) {
-  const correct = answers.filter((answer) => {
-    const question = questions.find((q) => q.id === answer.questionId)
-    return question?.correctIndex === answer.selectedAnswer
-  }).length
-  return questions.length ? Math.round((correct / questions.length) * 100) : 0
-}
-
-// ---------------------------------------------------------------------------
 
 export default function LevelTestPage() {
   const router = useRouter()
@@ -84,17 +62,22 @@ export default function LevelTestPage() {
 
   const [stage, setStage] = useState<Stage>('rules')
   const [micGranted, setMicGranted] = useState(false)
-  const [questions, setQuestions] = useState<TestQuestions | null>(null)
-  const [questionsLoading, setQuestionsLoading] = useState(true)
+  const [initData, setInitData] = useState<TestInitResponse | null>(null)
+  const [initLoading, setInitLoading] = useState(true)
+  const [initError, setInitError] = useState('')
+  const [selectedTypeId, setSelectedTypeId] = useState('')
+  const [starting, setStarting] = useState(false)
+  const [startError, setStartError] = useState('')
+  const [activeQuestions, setActiveQuestions] =
+    useState<ActiveTestQuestions | null>(null)
   const [answers, setAnswers] = useState<{
     reading: TestAnswer[]
     vocabulary: TestAnswer[]
     listening: TestAnswer[]
   }>({ reading: [], vocabulary: [], listening: [] })
-  const [submitError, setSubmitError] = useState(false)
+  const [submitError, setSubmitError] = useState('')
   const [speakingUrl, setSpeakingUrl] = useState<string | null>(null)
 
-  // Media preloading hook for listening audio and image assets
   const {
     status: mediaStatus,
     progress: mediaProgress,
@@ -103,20 +86,38 @@ export default function LevelTestPage() {
     isReady: mediaReady,
     error: mediaError,
     retry: retryMediaPreload,
-  } = useMediaPreloader(questions?.listening)
+  } = useMediaPreloader(initData?.listening)
 
   // Must be logged in to take the test
   useEffect(() => {
     if (!authLoading && !firebaseUser) router.push('/login')
   }, [authLoading, firebaseUser, router])
 
-  // Load the question bank while the student reads the rules
+  const loadInit = useCallback(async () => {
+    if (!firebaseUser) return
+    try {
+      const data = await apiFetch<TestInitResponse>('/api/test/init')
+      setInitError('')
+      setInitData(data)
+      if (data.selectedEnglishTestTypeId) {
+        setSelectedTypeId(data.selectedEnglishTestTypeId)
+      }
+    } catch (err) {
+      setInitError(
+        err instanceof Error
+          ? err.message
+          : 'Could not load the placement test. Please try again.'
+      )
+    } finally {
+      setInitLoading(false)
+    }
+  }, [firebaseUser])
+
   useEffect(() => {
-    getCollection<TestQuestions>('testQuestions')
-      .then((docs) => setQuestions(docs[0] ?? null))
-      .catch(() => setQuestions(null))
-      .finally(() => setQuestionsLoading(false))
-  }, [])
+    if (!authLoading && firebaseUser) {
+      void Promise.resolve().then(() => loadInit())
+    }
+  }, [authLoading, firebaseUser, loadInit])
 
   // Clean up media cache when leaving the test page
   useEffect(() => {
@@ -125,70 +126,51 @@ export default function LevelTestPage() {
     }
   }, [])
 
+  async function handleStartTest() {
+    if (
+      !mediaReady ||
+      mediaStatus === 'loading' ||
+      mediaStatus === 'error' ||
+      initLoading ||
+      !selectedTypeId
+    ) {
+      return
+    }
+    setStarting(true)
+    setStartError('')
+    try {
+      const started = await apiFetch<ActiveTestQuestions>('/api/test/start', {
+        method: 'POST',
+        body: JSON.stringify({ englishTestTypeId: selectedTypeId }),
+      })
+      setActiveQuestions(started)
+      setStage('reading')
+    } catch (err) {
+      setStartError(
+        err instanceof Error
+          ? err.message
+          : 'Could not start the test. Please try again.'
+      )
+    } finally {
+      setStarting(false)
+    }
+  }
+
   async function finishTest(speakingFileUrl: string | null) {
     setStage('submitting')
-    setSubmitError(false)
+    setSubmitError('')
     setSpeakingUrl(speakingFileUrl)
-    if (!questions || !firebaseUser) return
+    if (!firebaseUser) return
 
     try {
-      const readingScore = scoreReading(questions.reading, answers.reading)
-      const vocabularyScore = scoreVocabulary(
-        questions.vocabulary,
-        answers.vocabulary
-      )
-      const listeningScore = scoreListening(
-        questions.listening,
-        answers.listening
-      )
-
-      const result: Omit<TestResult, 'id'> = {
-        studentId: firebaseUser.uid,
-        readingScore,
-        vocabularyScore,
-        listeningScore,
-        speakingScore: null,
-        speakingFileUrl,
-        reviewedByAdmin: false,
-        createdAt: Timestamp.now(),
-      }
-
-      const resultDocId = await addDocument<TestResult>('testResults', result)
-
-      // Cache locally for instant availability on results page
-      if (typeof window !== 'undefined') {
-        try {
-          sessionStorage.setItem(
-            'll_latest_result',
-            JSON.stringify({
-              id: resultDocId,
-              ...result,
-              createdAt: new Date().toISOString(),
-            })
-          )
-        } catch {
-          // Ignore cache error
-        }
-      }
-
-      // Update student's testTakenAt and level non-blockingly
-      const combinedScore = Math.round(
-        (readingScore + vocabularyScore + listeningScore) / 3
-      )
-      const calculatedLevel =
-        combinedScore <= 40
-          ? 'Beginner'
-          : combinedScore <= 60
-            ? 'Elementary'
-            : combinedScore <= 80
-              ? 'Intermediate'
-              : 'Upper-Intermediate'
-
-      updateDocument('users', firebaseUser.uid, {
-        testTakenAt: Timestamp.now(),
-        level: calculatedLevel,
-      }).catch((err) => {
-        console.warn('Could not update user level metadata:', err)
+      await apiFetch('/api/test/submit', {
+        method: 'POST',
+        body: JSON.stringify({
+          reading: answers.reading,
+          vocabulary: answers.vocabulary,
+          listening: answers.listening,
+          speakingFileUrl,
+        }),
       })
 
       // Notify the admin — non-blocking, results are already saved
@@ -198,7 +180,7 @@ export default function LevelTestPage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             type: 'speaking_review',
-            studentName: user?.fullName || firebaseUser.email || 'Student',
+            studentName: user?.fullName ?? firebaseUser.email,
             studentEmail: firebaseUser.email,
             message:
               speakingFileUrl === null
@@ -211,21 +193,21 @@ export default function LevelTestPage() {
       }
 
       clearMediaCache()
-      router.push(`/test/results?id=${resultDocId}`)
+      router.push('/test/results')
     } catch (err) {
-      console.error('Test submission error:', err)
-      setSubmitError(true)
+      setSubmitError(
+        err instanceof Error
+          ? err.message
+          : 'Something went wrong while saving your results.'
+      )
     }
   }
 
-  // ---- Guard rails -------------------------------------------------------
-
-  if (authLoading || (stage !== 'rules' && !firebaseUser)) {
+  if (authLoading || !firebaseUser) {
     return <LoadingSpinner size="lg" fullPage />
   }
 
-  // Question bank missing (admin hasn't uploaded it yet)
-  if (stage !== 'rules' && stage !== 'submitting' && !questions) {
+  if (stage !== 'rules' && stage !== 'submitting' && !activeQuestions) {
     return (
       <div className="flex min-h-screen items-center justify-center px-4">
         <p className="max-w-md text-center text-gray-600">
@@ -283,19 +265,19 @@ export default function LevelTestPage() {
         >
           {stage === 'rules' && (
             <TestRules
-              onStart={() => {
-                // Double safety guard: media must be 100% ready before entering test
-                if (
-                  !mediaReady ||
-                  mediaStatus === 'loading' ||
-                  mediaStatus === 'error' ||
-                  questionsLoading
-                ) {
-                  return
-                }
-                setStage('reading')
-              }}
+              onStart={handleStartTest}
               onMicGranted={setMicGranted}
+              labTypes={initData?.labTypes ?? []}
+              selectedTypeId={selectedTypeId}
+              onSelectType={(id) => {
+                setSelectedTypeId(id)
+                setStartError('')
+              }}
+              isTypeLocked={initData?.isLocked ?? false}
+              startError={startError}
+              starting={starting}
+              initError={initError}
+              onRetryInit={loadInit}
               mediaStatus={mediaStatus}
               mediaProgress={mediaProgress}
               mediaTotalCount={mediaTotalCount}
@@ -303,13 +285,13 @@ export default function LevelTestPage() {
               mediaReady={mediaReady}
               mediaError={mediaError}
               onRetryMedia={retryMediaPreload}
-              questionsLoading={questionsLoading}
+              questionsLoading={initLoading}
             />
           )}
 
-          {stage === 'reading' && questions && (
+          {stage === 'reading' && activeQuestions && (
             <ReadingSection
-              questions={questions.reading}
+              questions={activeQuestions.reading}
               onComplete={(reading) => {
                 setAnswers((a) => ({ ...a, reading }))
                 setStage('vocabulary')
@@ -317,9 +299,9 @@ export default function LevelTestPage() {
             />
           )}
 
-          {stage === 'vocabulary' && questions && (
+          {stage === 'vocabulary' && activeQuestions && (
             <VocabularySection
-              questions={questions.vocabulary}
+              questions={activeQuestions.vocabulary}
               onComplete={(vocabulary) => {
                 setAnswers((a) => ({ ...a, vocabulary }))
                 setStage('listening')
@@ -327,9 +309,9 @@ export default function LevelTestPage() {
             />
           )}
 
-          {stage === 'listening' && questions && (
+          {stage === 'listening' && activeQuestions && (
             <ListeningSection
-              questions={questions.listening}
+              questions={activeQuestions.listening}
               onComplete={(listening) => {
                 setAnswers((a) => ({ ...a, listening }))
                 setStage('speaking')
@@ -337,10 +319,10 @@ export default function LevelTestPage() {
             />
           )}
 
-          {stage === 'speaking' && questions && firebaseUser && (
+          {stage === 'speaking' && activeQuestions && firebaseUser && (
             <SpeakingSection
               userId={firebaseUser.uid}
-              question={questions.speaking.question}
+              question={activeQuestions.speaking.question}
               micGranted={micGranted}
               onComplete={finishTest}
             />
@@ -351,8 +333,7 @@ export default function LevelTestPage() {
               {submitError ? (
                 <>
                   <p className="max-w-md text-center text-gray-600">
-                    Something went wrong while saving your results. Don&apos;t
-                    worry — your answers are still here.
+                    {submitError} Don&apos;t worry — your answers are still here.
                   </p>
                   <Button onClick={() => finishTest(speakingUrl)}>
                     Try Again

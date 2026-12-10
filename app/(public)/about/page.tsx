@@ -7,12 +7,22 @@ import { motion } from 'framer-motion'
 import { getAboutContent, defaultAboutContent } from '@/lib/siteSettings'
 import type { AboutContent } from '@/types'
 
+function splitParagraphs(text: string): string[] {
+  return text
+    .split(/\n+/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean)
+}
+
 export default function AboutPage() {
   const [content, setContent] = useState<AboutContent>(defaultAboutContent)
 
   useEffect(() => {
     getAboutContent().then((data) => setContent(data))
   }, [])
+
+  const missionParagraphs = splitParagraphs(content.missionDescription)
+  const storyParagraphs = splitParagraphs(content.storyDescription)
 
   return (
     <div className="bg-lab-white text-deep-blue">
@@ -127,31 +137,64 @@ export default function AboutPage() {
       {/* ------------------------------------------------ Story & Mission */}
       <section className="bg-blue-light/30 py-16 sm:py-24">
         <div className="mx-auto max-w-6xl px-4">
-          <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-stretch">
             {/* Mission Card */}
-            <div className="rounded-[20px] border border-blue-light bg-lab-white p-8 shadow-sm transition-all hover:shadow-md">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-light text-2xl">
-                🎯
+            <div className="flex flex-col rounded-[20px] border border-blue-light bg-lab-white p-8 shadow-sm transition-all hover:shadow-md lg:col-span-5">
+              <div>
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-light text-2xl">
+                  🎯
+                </div>
+                <h2 className="mt-5 text-2xl font-bold text-deep-blue">
+                  {content.missionTitle}
+                </h2>
+                <div className="mt-4 space-y-3.5">
+                  {missionParagraphs.map((paragraph, index) => (
+                    <p
+                      key={index}
+                      className="max-w-prose leading-relaxed text-gray-600"
+                    >
+                      {paragraph}
+                    </p>
+                  ))}
+                </div>
               </div>
-              <h2 className="mt-5 text-2xl font-bold text-deep-blue">
-                {content.missionTitle}
-              </h2>
-              <p className="mt-3 leading-relaxed text-gray-600">
-                {content.missionDescription}
-              </p>
+
+              {/* Balanced desktop footer highlight using existing page copy */}
+              <div className="mt-auto hidden pt-8 lg:block">
+                <div className="flex items-center gap-3 rounded-xl border border-blue-light bg-blue-light/40 px-4 py-3.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-electric-blue text-base text-lab-white">
+                    🔬
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-deep-blue">
+                      The English Experiment
+                    </p>
+                    <p className="text-xs text-gray-600">
+                      Intimate 6-seat speaking laboratories
+                    </p>
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* Story Card */}
-            <div className="rounded-[20px] border border-blue-light bg-lab-white p-8 shadow-sm transition-all hover:shadow-md">
+            <div className="flex flex-col rounded-[20px] border border-blue-light bg-lab-white p-8 shadow-sm transition-all hover:shadow-md lg:col-span-7">
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-light text-2xl">
                 💡
               </div>
               <h2 className="mt-5 text-2xl font-bold text-deep-blue">
                 {content.storyTitle}
               </h2>
-              <p className="mt-3 leading-relaxed text-gray-600">
-                {content.storyDescription}
-              </p>
+              <div className="mt-4 space-y-3.5">
+                {storyParagraphs.map((paragraph, index) => (
+                  <p
+                    key={index}
+                    className="max-w-prose leading-relaxed text-gray-600"
+                  >
+                    {paragraph}
+                  </p>
+                ))}
+              </div>
             </div>
           </div>
         </div>

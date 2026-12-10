@@ -2,6 +2,7 @@ import { Suspense } from 'react'
 import { queryCollection } from '@/lib/firestore'
 import ResourceCard from '@/components/layout/ResourceCard'
 import { assignCardStyles } from '@/lib/resourceStyles'
+import { isResourceApproved } from '@/lib/resources'
 import type { Resource } from '@/types'
 
 function getTimestampMillis(r: Resource): number {
@@ -18,7 +19,9 @@ interface CategorizedFreeResources {
 
 async function getFreeResources(): Promise<CategorizedFreeResources> {
   try {
-    const free = await queryCollection<Resource>('resources', 'isFree', '==', true)
+    const free = (
+      await queryCollection<Resource>('resources', 'isFree', '==', true)
+    ).filter((r) => isResourceApproved(r))
 
     // YouTube links added as free resources are displayed exclusively under "Inside the Lab"
     // and must not appear under the "Free Resources" section.
@@ -44,7 +47,7 @@ async function ResourceGrid() {
 
   if (!hasPdfs && !hasTexts) {
     return (
-      <p className="mt-12 text-center text-gray-500">
+      <p className="text-center text-gray-500">
         Free experiments are being prepared — check back soon! 🧪
       </p>
     )
@@ -60,7 +63,7 @@ async function ResourceGrid() {
   )
 
   return (
-    <div className="mx-auto mt-10 max-w-5xl space-y-10">
+    <div className="mx-auto max-w-5xl space-y-10">
       {/* 1st Row: PDF Uploads */}
       <div>
         <div className="mb-4 flex items-center justify-between">
@@ -138,7 +141,7 @@ async function ResourceGrid() {
 
 function ResourcesSkeleton() {
   return (
-    <div className="mx-auto mt-10 max-w-5xl space-y-10">
+    <div className="mx-auto max-w-5xl space-y-10">
       {/* 1st Row Skeleton */}
       <div>
         <div className="mb-4 h-6 w-36 animate-pulse rounded bg-blue-light/80" />
@@ -169,14 +172,8 @@ function ResourcesSkeleton() {
 
 export default function FreeResources() {
   return (
-    <section id="free-resources" className="bg-blue-light/40 scroll-mt-20">
-      <div className="mx-auto max-w-6xl px-4 py-20">
-        <h2 className="text-center text-3xl font-bold text-deep-blue sm:text-4xl">
-          Free Resources
-        </h2>
-        <p className="mx-auto mt-3 max-w-xl text-center text-gray-500">
-          Start experimenting right away — no lab coat required.
-        </p>
+    <section className="bg-blue-light/40">
+      <div className="mx-auto max-w-6xl px-4 py-12 sm:py-16">
         <Suspense fallback={<ResourcesSkeleton />}>
           <ResourceGrid />
         </Suspense>

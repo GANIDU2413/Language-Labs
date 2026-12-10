@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import Image from 'next/image'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
 import { toast } from '@/hooks/useToast'
@@ -38,19 +39,7 @@ export default function CourseOverview() {
       case 2:
         router.push('/available-labs')
         break
-      case 3: {
-        const el = document.getElementById('free-resources')
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth' })
-        } else {
-          router.push('/#free-resources')
-        }
-        break
-      }
       case 4:
-        toast.info('Not available now')
-        break
-      case 5:
         toast.info('Not available now')
         break
       case 6:
@@ -80,19 +69,23 @@ export default function CourseOverview() {
             viewport={{ once: true, amount: 0.15 }}
             className="mt-12 grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5"
           >
-            {courseCards.map((c) => (
-              <motion.div
-                key={c.src}
-                variants={card}
-                onClick={() => handleCardClick(c.id)}
-                className="group cursor-pointer overflow-hidden rounded-[20px] border-2 border-[rgba(255,255,255,0.45)] shadow-[0_8px_32px_rgba(0,0,0,0.15)] transition-all duration-300 hover:-translate-y-1.5 hover:shadow-[0_16px_40px_rgba(0,0,0,0.20)]"
-                style={{
-                  background: `rgba(${c.rgb},0.85)`,
-                  backdropFilter: 'blur(12px)',
-                  WebkitBackdropFilter: 'blur(12px)',
-                }}
-              >
-                {/* Image area */}
+            {courseCards.map((c) => {
+              const cardClassName =
+                'group block cursor-pointer overflow-hidden rounded-[20px] border-2 border-[rgba(255,255,255,0.45)] shadow-[0_8px_32px_rgba(0,0,0,0.15)] transition-all duration-300 hover:-translate-y-1.5 hover:shadow-[0_16px_40px_rgba(0,0,0,0.20)]'
+              const cardStyle = {
+                background: `rgba(${c.rgb},0.85)`,
+                backdropFilter: 'blur(12px)',
+                WebkitBackdropFilter: 'blur(12px)',
+              }
+              const pillClassName =
+                'rounded-full border border-white/40 px-7 py-2 text-sm font-bold text-white transition-all duration-200 hover:scale-105 hover:bg-white/25 group-hover:scale-105 group-hover:bg-white/25'
+              const pillStyle = {
+                background: 'rgba(255,255,255,0.15)',
+                backdropFilter: 'blur(8px)',
+                WebkitBackdropFilter: 'blur(8px)',
+                cursor: 'pointer',
+              }
+              const imageArea = (
                 <div className="w-full p-2">
                   <div className="w-full overflow-hidden rounded-xl bg-white/95">
                     <Image
@@ -104,28 +97,53 @@ export default function CourseOverview() {
                     />
                   </div>
                 </div>
+              )
 
-                {/* Bottom bar */}
-                <div className="flex items-center justify-center px-4 py-3">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      handleCardClick(c.id)
-                    }}
-                    className="rounded-full border border-white/40 px-7 py-2 text-sm font-bold text-white transition-all duration-200 hover:scale-105 hover:bg-white/25"
-                    style={{
-                      background: 'rgba(255,255,255,0.15)',
-                      backdropFilter: 'blur(8px)',
-                      WebkitBackdropFilter: 'blur(8px)',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {c.label}
-                  </button>
-                </div>
-              </motion.div>
-            ))}
+              return (
+                <motion.div key={c.src} variants={card}>
+                  {c.id === 3 || c.id === 5 ? (
+                    <Link
+                      href={c.id === 3 ? '/freebies' : '/bookstore'}
+                      aria-label={
+                        c.id === 3
+                          ? 'Freebies — View free resources'
+                          : 'Bookstore — Browse books'
+                      }
+                      className={cardClassName}
+                      style={cardStyle}
+                    >
+                      {imageArea}
+                      <div className="flex items-center justify-center px-4 py-3">
+                        <span className={pillClassName} style={pillStyle}>
+                          {c.label}
+                        </span>
+                      </div>
+                    </Link>
+                  ) : (
+                    <div
+                      onClick={() => handleCardClick(c.id)}
+                      className={cardClassName}
+                      style={cardStyle}
+                    >
+                      {imageArea}
+                      <div className="flex items-center justify-center px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            handleCardClick(c.id)
+                          }}
+                          className={pillClassName}
+                          style={pillStyle}
+                        >
+                          {c.label}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </motion.div>
+              )
+            })}
           </motion.div>
         </div>
       </section>

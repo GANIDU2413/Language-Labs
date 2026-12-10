@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server'
-import { doc, deleteDoc } from 'firebase/firestore'
-import { db } from '@/lib/firebase'
 import {
   deleteFirebaseAuthUser,
+  requireAdminUser,
+  serverErrorResponse,
   setFirebaseAuthUserDisabled,
 } from '@/lib/firebase-admin'
 
@@ -15,6 +15,7 @@ interface RouteContext {
  */
 export async function DELETE(request: Request, context: RouteContext) {
   try {
+    const { db } = await requireAdminUser(request)
     const { studentId } = await context.params
     if (!studentId) {
       return NextResponse.json(
@@ -34,10 +35,10 @@ export async function DELETE(request: Request, context: RouteContext) {
     // 1. Delete Firebase Auth user account
     const authResult = await deleteFirebaseAuthUser(studentId)
 
-    // 2. Clean up server-restricted OTP codes for the student's email
+    // 2. Clean up server-restricted OTP codes for the student's email via Admin SDK
     if (email) {
       try {
-        await deleteDoc(doc(db, 'otpCodes', email))
+        await db.collection('otpCodes').doc(email).delete()
       } catch (err) {
         console.warn(`Could not delete otpCode for ${email}:`, err)
       }
@@ -49,11 +50,7 @@ export async function DELETE(request: Request, context: RouteContext) {
       authNote: authResult.error ?? null,
     })
   } catch (err) {
-    console.error('Error deleting student backend auth account:', err)
-    return NextResponse.json(
-      { error: 'Failed to process student deletion' },
-      { status: 500 }
-    )
+    return serverErrorResponse(err)
   }
 }
 
@@ -62,6 +59,7 @@ export async function DELETE(request: Request, context: RouteContext) {
  */
 export async function PATCH(request: Request, context: RouteContext) {
   try {
+    await requireAdminUser(request)
     const { studentId } = await context.params
     if (!studentId) {
       return NextResponse.json(
@@ -83,10 +81,6 @@ export async function PATCH(request: Request, context: RouteContext) {
       authNote: authResult.error ?? null,
     })
   } catch (err) {
-    console.error('Error toggling student disabled state:', err)
-    return NextResponse.json(
-      { error: 'Failed to update student status' },
-      { status: 500 }
-    )
+    return serverErrorResponse(err)
   }
 }

@@ -4,10 +4,20 @@ import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import Button from '@/components/ui/Button'
 import Card from '@/components/ui/Card'
-import type { ReadingQuestion, TestAnswer } from '@/types'
+import type { TestAnswer } from '@/types'
+
+export interface StudentReadingQuestion {
+  id: string
+  paragraph: string
+  questions: {
+    id: string
+    question: string
+    options: string[]
+  }[]
+}
 
 interface ReadingSectionProps {
-  questions: ReadingQuestion[]
+  questions: StudentReadingQuestion[]
   /** Called with all collected answers when the section is finished */
   onComplete: (answers: TestAnswer[]) => void
 }

@@ -2,14 +2,16 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { apiFetch } from '@/lib/apiClient'
 import { getCollection, queryCollection, updateDocument } from '@/lib/firestore'
+import { resolveLabSchedule } from '@/lib/schedule'
 import { formatDate } from '@/lib/utils'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import Card from '@/components/ui/Card'
 import { CardGridSkeleton } from '@/components/ui/Skeleton'
 import { toast } from '@/hooks/useToast'
-import type { AttendanceRecord, Booking, Lab } from '@/types'
+import type { AttendanceRecord, Booking, Lab, LabType, UnifiedMentor } from '@/types'
 
 /** Estimated session date: two sessions per week from the start date */
 function sessionDate(lab: Lab, sessionNumber: number): Date {
@@ -21,6 +23,8 @@ function sessionDate(lab: Lab, sessionNumber: number): Date {
 
 export default function OngoingLabsPage() {
   const [labs, setLabs] = useState<Lab[] | null>(null)
+  const [labTypeNameById, setLabTypeNameById] = useState<Record<string, string>>({})
+  const [mentorById, setMentorById] = useState<Record<string, UnifiedMentor>>({})
   const [bookingsByLab, setBookingsByLab] = useState<Record<string, Booking[]>>({})
   const [attendanceByLab, setAttendanceByLab] = useState<
     Record<string, AttendanceRecord[]>
@@ -34,9 +38,19 @@ export default function OngoingLabsPage() {
       queryCollection<Lab>('labs', 'status', '==', 'ongoing'),
       getCollection<Booking>('bookings'),
       getCollection<AttendanceRecord>('attendance'),
+      getCollection<LabType>('labTypes'),
+      apiFetch<{ directory: UnifiedMentor[] }>('/api/admin/mentors').catch(() => ({
+        directory: [] as UnifiedMentor[],
+      })),
     ])
-      .then(([ongoing, bookings, attendance]) => {
+      .then(([ongoing, bookings, attendance, labTypes, mentorData]) => {
         setLabs(ongoing)
+        setLabTypeNameById(
+          Object.fromEntries(labTypes.map((lt) => [lt.id, lt.name]))
+        )
+        setMentorById(
+          Object.fromEntries((mentorData.directory ?? []).map((m) => [m.uid, m]))
+        )
         const byLab: Record<string, Booking[]> = {}
         for (const b of bookings) {
           if (b.paymentStatus === 'confirmed') (byLab[b.labId] ??= []).push(b)
@@ -109,9 +123,36 @@ export default function OngoingLabsPage() {
               <Card key={lab.id}>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h2 className="text-lg font-bold text-deep-blue">
-                      {lab.name}
-                    </h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-lg font-bold text-deep-blue">
+                        {lab.name}
+                      </h2>
+                      <Badge
+                        variant={
+                          lab.labTypeId && labTypeNameById[lab.labTypeId]
+                            ? 'info'
+                            : 'warning'
+                        }
+                      >
+                        {lab.labTypeId
+                          ? (labTypeNameById[lab.labTypeId] ?? 'Unknown Type')
+                          : 'Unassigned Type'}
+                      </Badge>
+                      <Badge
+                        variant={
+                          lab.mentorId && mentorById[lab.mentorId]
+                            ? 'success'
+                            : 'warning'
+                        }
+                      >
+                        {lab.mentorId && mentorById[lab.mentorId]
+                          ? `🧑‍🏫 ${mentorById[lab.mentorId].name}${mentorById[lab.mentorId].isFounder ? ' (Founder)' : ''}`
+                          : 'No mentor assigned'}
+                      </Badge>
+                      {resolveLabSchedule(lab).needsReview && (
+                        <Badge variant="warning">⚠️ Schedule needs review</Badge>
+                      )}
+                    </div>
                     <p className="mt-1 text-sm text-gray-600">
                       📅 Started {formatDate(lab.startDate.toDate())} · 🕕{' '}
                       {lab.schedule}
@@ -219,6 +260,14 @@ export default function OngoingLabsPage() {
                   >
                     <Button size="sm" className="w-full">
                       📋 Mark Attendance
+                    </Button>
+                  </Link>
+                  <Link
+                    href={`/mentor/zoom-links?lab=${lab.id}`}
+                    className="block sm:flex-1"
+                  >
+                    <Button size="sm" variant="secondary" className="w-full">
+                      📹 Zoom Links
                     </Button>
                   </Link>
                   <Link

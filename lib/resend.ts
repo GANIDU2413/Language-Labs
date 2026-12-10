@@ -1,4 +1,5 @@
 import { Resend } from 'resend'
+import { emailHeaderHtml } from '@/lib/emailHeader'
 
 let resendClient: Resend | null = null
 
@@ -265,11 +266,7 @@ export function brandedEmailHtml(bodyHtml: string): string {
       <tr>
         <td align="center">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background-color:#FFFFFF;border-radius:12px;overflow:hidden;">
-            <tr>
-              <td style="background-color:#0A1628;padding:24px 32px;text-align:center;">
-                <span style="font-size:20px;font-weight:bold;color:#FFFFFF;">🧪 Language <span style="color:#1E90FF;">Labs</span></span>
-              </td>
-            </tr>
+            ${emailHeaderHtml({ variant: 'table-row' })}
             <tr>
               <td style="padding:28px 32px;color:#0A1628;font-size:15px;line-height:1.6;">
                 ${bodyHtml}
@@ -297,11 +294,7 @@ function otpEmailHtml(firstName: string, code: string): string {
       <tr>
         <td align="center">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background-color:#FFFFFF;border-radius:12px;overflow:hidden;">
-            <tr>
-              <td style="background-color:#0A1628;padding:28px 32px;text-align:center;">
-                <span style="font-size:22px;font-weight:bold;color:#FFFFFF;">🧪 Language <span style="color:#1E90FF;">Labs</span></span>
-              </td>
-            </tr>
+            ${emailHeaderHtml({ variant: 'table-row', fontSize: 22, padding: '28px 32px' })}
             <tr>
               <td style="padding:32px;">
                 <p style="margin:0 0 16px;font-size:16px;color:#0A1628;">Hi ${firstName},</p>

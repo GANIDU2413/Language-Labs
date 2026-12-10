@@ -1,16 +1,32 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { motion } from 'framer-motion'
+import { apiFetch } from '@/lib/apiClient'
 import { getDocument, queryCollection } from '@/lib/firestore'
 import { COURSE_MODULES, formatDate } from '@/lib/utils'
 import { useAuth } from '@/hooks/useAuth'
+import { toast } from '@/hooks/useToast'
+import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import Card from '@/components/ui/Card'
 import ErrorState from '@/components/ui/ErrorState'
 import { CardGridSkeleton, Skeleton } from '@/components/ui/Skeleton'
-import type { AttendanceRecord, Booking, Lab } from '@/types'
+import type { AttendanceRecord, Booking, Lab, LabType } from '@/types'
+
+interface StudentMentorState {
+  mentor: {
+    uid: string
+    name: string
+    photoUrl: string | null
+    experience: string | null
+    isFounder: boolean
+  } | null
+  canContact: boolean
+  lastSentAtMillis: number | null
+  nextAllowedAtMillis: number | null
+}
 
 /** Estimated session date: two sessions per week from the start date */
 function sessionDate(lab: Lab, sessionNumber: number): Date {
@@ -30,48 +46,233 @@ function isSameDay(a: Date, b: Date): boolean {
 
 type SessionStatus = 'completed' | 'missed' | 'today' | 'upcoming'
 
+interface StudentZoomLinkItem {
+  id: string
+  labId: string
+  sessionNumber: number | null
+  sessionDate: string
+  zoomUrl: string
+  note: string | null
+  updatedByName: string
+  version: number
+  updatedAtMillis: number
+}
+
+interface StudentZoomLinksState {
+  todayYmd: string
+  links: StudentZoomLinkItem[]
+}
+
+interface StudentFeedbackSubmissionItem {
+  id: string
+  mentorId: string
+  mentorName: string
+  rating: number
+  comment: string
+  updatedAtMillis: number
+}
+
+interface StudentFeedbackState {
+  hasLab: boolean
+  lab: { id: string; name: string; status: string } | null
+  currentMentor: {
+    uid: string
+    name: string
+    active: boolean
+    isFounder: boolean
+  } | null
+  canSubmit: boolean
+  blockedReason: string | null
+  currentSubmission: StudentFeedbackSubmissionItem | null
+  previousSubmissions: StudentFeedbackSubmissionItem[]
+  maxCommentLength: number
+}
+
 export default function DashboardPage() {
   const { user, firebaseUser } = useAuth()
   const [lab, setLab] = useState<Lab | null>(null)
+  const [labTypeName, setLabTypeName] = useState<string | null>(null)
   const [booking, setBooking] = useState<Booking | null>(null)
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([])
+  const [mentorInfo, setMentorInfo] = useState<StudentMentorState | null>(null)
+  const [zoomState, setZoomState] = useState<StudentZoomLinksState | null>(null)
+  const [seenZoomVersions, setSeenZoomVersions] = useState<Record<string, number>>({})
+  const [feedbackState, setFeedbackState] = useState<StudentFeedbackState | null>(null)
+  const [feedbackRating, setFeedbackRating] = useState<number>(0)
+  const [feedbackComment, setFeedbackComment] = useState<string>('')
+  const [feedbackBusy, setFeedbackBusy] = useState<boolean>(false)
+  const [feedbackError, setFeedbackError] = useState<string>('')
+  const [contactBusy, setContactBusy] = useState(false)
+  const [contactSuccess, setContactSuccess] = useState('')
   const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState(false)
 
-  function loadData() {
+  const loadData = useCallback(async () => {
     if (!user || !firebaseUser) return
     if (!user.enrolledLabId) {
       setLoading(false)
       return
     }
-    setLoading(true)
-    setFetchError(false)
-    Promise.all([
-      getDocument<Lab>('labs', user.enrolledLabId),
-      queryCollection<Booking>('bookings', 'studentId', '==', firebaseUser.uid),
-      queryCollection<AttendanceRecord>(
-        'attendance',
-        'studentId',
-        '==',
-        firebaseUser.uid
-      ),
-    ])
-      .then(([labDoc, bookings, records]) => {
-        setLab(labDoc)
-        setBooking(
-          bookings.find(
-            (b) =>
-              b.labId === user.enrolledLabId && b.paymentStatus === 'confirmed'
-          ) ?? null
+    try {
+      const [labDoc, bookings, records, mentorRes, zoomRes, feedbackRes] = await Promise.all([
+        getDocument<Lab>('labs', user.enrolledLabId),
+        queryCollection<Booking>('bookings', 'studentId', '==', firebaseUser.uid),
+        queryCollection<AttendanceRecord>(
+          'attendance',
+          'studentId',
+          '==',
+          firebaseUser.uid
+        ),
+        apiFetch<StudentMentorState>('/api/student/mentor').catch(() => null),
+        apiFetch<StudentZoomLinksState>('/api/student/zoom-links').catch(() => null),
+        apiFetch<StudentFeedbackState>('/api/student/feedback').catch(() => null),
+      ])
+      setFetchError(false)
+      setLab(labDoc)
+      if (labDoc?.labTypeId) {
+        const typeDoc = await getDocument<LabType>('labTypes', labDoc.labTypeId).catch(() => null)
+        setLabTypeName(typeDoc?.name ?? null)
+      } else {
+        setLabTypeName(null)
+      }
+      setBooking(
+        bookings.find(
+          (b) =>
+            b.labId === user.enrolledLabId && b.paymentStatus === 'confirmed'
+        ) ?? null
+      )
+      setAttendance(records.filter((r) => r.labId === user.enrolledLabId))
+      setMentorInfo(mentorRes)
+      setZoomState(zoomRes)
+      setFeedbackState(feedbackRes)
+      setFeedbackRating(feedbackRes?.currentSubmission?.rating ?? 0)
+      setFeedbackComment(feedbackRes?.currentSubmission?.comment ?? '')
+      setFeedbackError('')
+      if (zoomRes && typeof window !== 'undefined') {
+        try {
+          const raw = window.localStorage.getItem(`ll_seen_zoom_${firebaseUser.uid}`)
+          const parsed = raw ? (JSON.parse(raw) as Record<string, number>) : {}
+          setSeenZoomVersions(parsed && typeof parsed === 'object' ? parsed : {})
+        } catch {
+          setSeenZoomVersions({})
+        }
+      }
+    } catch {
+      setFetchError(true)
+    } finally {
+      setLoading(false)
+    }
+  }, [user, firebaseUser])
+
+  useEffect(() => {
+    void Promise.resolve().then(() => loadData())
+  }, [loadData])
+
+  function markZoomLinksSeen(linksToMark: StudentZoomLinkItem[]) {
+    if (!firebaseUser) return
+    const next: Record<string, number> = { ...seenZoomVersions }
+    for (const link of linksToMark) {
+      next[link.id] = Math.max(next[link.id] ?? 0, link.version)
+    }
+    setSeenZoomVersions(next)
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(
+          `ll_seen_zoom_${firebaseUser.uid}`,
+          JSON.stringify(next)
         )
-        setAttendance(records.filter((r) => r.labId === user.enrolledLabId))
-      })
-      .catch(() => setFetchError(true))
-      .finally(() => setLoading(false))
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
   }
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(loadData, [user, firebaseUser])
+  async function handleMeetMentor() {
+    if (!mentorInfo?.mentor || !mentorInfo.canContact || contactBusy) return
+    setContactBusy(true)
+    setContactSuccess('')
+    try {
+      const res = await apiFetch<{
+        success: boolean
+        lastSentAtMillis: number
+        nextAllowedAtMillis: number
+      }>('/api/student/meet-mentor', { method: 'POST' })
+      setMentorInfo((prev) =>
+        prev
+          ? {
+              ...prev,
+              canContact: false,
+              lastSentAtMillis: res.lastSentAtMillis,
+              nextAllowedAtMillis: res.nextAllowedAtMillis,
+            }
+          : prev
+      )
+      const msg = `Your details were emailed to ${mentorInfo.mentor.name}! They can now contact you on WhatsApp.`
+      setContactSuccess(msg)
+      toast.success(msg)
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not send your contact request. Please try again.'
+      toast.error(msg)
+    } finally {
+      setContactBusy(false)
+    }
+  }
+
+  async function handleFeedbackSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!feedbackState?.canSubmit || feedbackBusy) return
+    setFeedbackError('')
+
+    const maxLen = feedbackState.maxCommentLength ?? 1000
+    const trimmed = feedbackComment.trim()
+    if (feedbackRating < 1 || feedbackRating > 5) {
+      setFeedbackError('Select a star rating from 1 to 5.')
+      return
+    }
+    if (!trimmed) {
+      setFeedbackError('Write a comment about your experience.')
+      return
+    }
+    if (trimmed.length > maxLen) {
+      setFeedbackError(`Comment must be ${maxLen} characters or fewer.`)
+      return
+    }
+
+    setFeedbackBusy(true)
+    try {
+      const res = await apiFetch<{
+        success: boolean
+        submission: StudentFeedbackSubmissionItem
+      }>('/api/student/feedback', {
+        method: 'PUT',
+        body: JSON.stringify({
+          rating: feedbackRating,
+          comment: trimmed,
+        }),
+      })
+      setFeedbackState((prev) =>
+        prev ? { ...prev, currentSubmission: res.submission } : prev
+      )
+      setFeedbackComment(res.submission.comment)
+      toast.success(
+        feedbackState.currentSubmission
+          ? 'Mentor feedback updated!'
+          : 'Thank you! Your mentor feedback has been saved.'
+      )
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not save your feedback. Please try again.'
+      setFeedbackError(msg)
+      toast.error(msg)
+    } finally {
+      setFeedbackBusy(false)
+    }
+  }
 
   if (fetchError) {
     return (
@@ -158,6 +359,11 @@ export default function DashboardPage() {
           <Card className="p-4">
             <p className="text-xs text-gray-500">Your Lab</p>
             <p className="mt-1 font-bold text-deep-blue">{lab.name}</p>
+            {labTypeName && (
+              <p className="mt-0.5 text-xs font-medium text-electric-blue">
+                🏷️ {labTypeName}
+              </p>
+            )}
           </Card>
           <Card className="p-4">
             <p className="text-xs text-gray-500">Your Desk</p>
@@ -208,6 +414,186 @@ export default function DashboardPage() {
           </div>
         </motion.div>
       )}
+
+      {/* Meet Your Mentor */}
+      <Card className="mt-8">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-4">
+            <div className="h-16 w-16 shrink-0 overflow-hidden rounded-full border-2 border-blue-light bg-blue-light">
+              {mentorInfo?.mentor?.photoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={mentorInfo.mentor.photoUrl}
+                  alt={mentorInfo.mentor.name}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center text-3xl">
+                  🧑‍🏫
+                </span>
+              )}
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-wide text-electric-blue">
+                Your Lab Mentor
+              </p>
+              {mentorInfo?.mentor ? (
+                <>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-bold text-deep-blue">
+                      {mentorInfo.mentor.name}
+                    </h2>
+                    {mentorInfo.mentor.isFounder && (
+                      <Badge variant="info">Founder</Badge>
+                    )}
+                  </div>
+                  {mentorInfo.mentor.experience && (
+                    <p className="mt-1 text-sm text-gray-600">
+                      {mentorInfo.mentor.experience}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="mt-1 font-semibold text-gray-500">
+                  Mentor not assigned yet
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="shrink-0">
+            <Button
+              onClick={handleMeetMentor}
+              loading={contactBusy}
+              disabled={!mentorInfo?.mentor || !mentorInfo.canContact}
+            >
+              {!mentorInfo?.mentor
+                ? 'Meet Your Mentor'
+                : mentorInfo.canContact
+                  ? 'Meet Your Mentor 👋'
+                  : 'Details Sent ✓'}
+            </Button>
+          </div>
+        </div>
+
+        {contactSuccess && (
+          <p className="mt-4 rounded-lab bg-green-50 px-4 py-3 text-sm text-green-700">
+            ✅ {contactSuccess}
+          </p>
+        )}
+
+        {!contactSuccess && mentorInfo?.mentor && !mentorInfo.canContact && mentorInfo.nextAllowedAtMillis && (
+          <p className="mt-4 rounded-lab bg-blue-light/60 px-4 py-2.5 text-xs text-deep-blue">
+            📧 You have already shared your contact details with{' '}
+            <strong>{mentorInfo.mentor.name}</strong>. You can send another intro
+            after{' '}
+            <strong>
+              {new Date(mentorInfo.nextAllowedAtMillis).toLocaleString('en-GB', {
+                day: 'numeric',
+                month: 'short',
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </strong>
+            .
+          </p>
+        )}
+      </Card>
+
+      {/* Class Zoom Links */}
+      {zoomState && zoomState.links.length > 0 && (() => {
+        const unseenLinks = zoomState.links.filter(
+          (link) => (seenZoomVersions[link.id] ?? 0) < link.version
+        )
+        return (
+          <Card className="mb-8 border-electric-blue/25">
+            {unseenLinks.length > 0 && (
+              <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-lab border border-electric-blue/30 bg-blue-light/60 px-4 py-3 text-sm text-deep-blue">
+                <p>
+                  🔔{' '}
+                  <strong>
+                    {unseenLinks.length} new or updated Zoom{' '}
+                    {unseenLinks.length === 1 ? 'link' : 'links'}
+                  </strong>{' '}
+                  for your upcoming class sessions.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => markZoomLinksSeen(unseenLinks)}
+                  className="self-start sm:self-auto text-xs font-semibold text-electric-blue hover:underline"
+                >
+                  Mark as seen
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div>
+                <h2 className="text-lg font-bold text-deep-blue">
+                  Class Zoom Links
+                </h2>
+                <p className="text-xs text-deep-blue/60">
+                  Today &amp; upcoming live session links (Sri Lanka time)
+                </p>
+              </div>
+              <Badge variant="info">
+                {zoomState.links.length}{' '}
+                {zoomState.links.length === 1 ? 'Session' : 'Sessions'}
+              </Badge>
+            </div>
+
+            <div className="space-y-3">
+              {zoomState.links.map((link) => {
+                const prevSeen = seenZoomVersions[link.id] ?? 0
+                const isNew = prevSeen === 0
+                const isUpdated = prevSeen > 0 && prevSeen < link.version
+                const isToday = link.sessionDate === zoomState.todayYmd
+                return (
+                  <div
+                    key={link.id}
+                    className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-lab border px-4 py-3 ${
+                      isToday
+                        ? 'border-electric-blue/40 bg-blue-light/30'
+                        : 'border-deep-blue/10 bg-white'
+                    }`}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-deep-blue">
+                          {link.sessionNumber
+                            ? `Session ${link.sessionNumber}`
+                            : 'Class Session'}{' '}
+                          — {link.sessionDate}
+                        </span>
+                        {isToday && <Badge variant="info">Today</Badge>}
+                        {isNew && <Badge variant="success">New</Badge>}
+                        {isUpdated && <Badge variant="warning">Updated</Badge>}
+                      </div>
+                      {link.note && (
+                        <p className="text-xs text-deep-blue/70">{link.note}</p>
+                      )}
+                      <p className="text-[11px] text-deep-blue/50">
+                        Updated by {link.updatedByName}
+                      </p>
+                    </div>
+                    <a
+                      href={link.zoomUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => markZoomLinksSeen([link])}
+                      className="shrink-0"
+                    >
+                      <Button size="sm" variant="primary" className="w-full sm:w-auto">
+                        📹 Join Zoom
+                      </Button>
+                    </a>
+                  </div>
+                )
+              })}
+            </div>
+          </Card>
+        )
+      })()}
 
       {/* Experiment progress tracker */}
       <Card className="mt-8">
@@ -325,6 +711,152 @@ export default function DashboardPage() {
           })}
         </motion.div>
       </Card>
+
+      {/* Mentor Feedback */}
+      {feedbackState && (
+        <Card className="mt-8 border-electric-blue/20">
+          <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
+            <div>
+              <h2 className="text-lg font-bold text-deep-blue">
+                ⭐ Mentor Feedback
+              </h2>
+              {feedbackState.currentMentor ? (
+                <p className="text-xs text-deep-blue/70">
+                  Feedback for{' '}
+                  <strong>{feedbackState.currentMentor.name}</strong>
+                  {feedbackState.currentMentor.isFounder ? ' (Founder)' : ''}
+                  {!feedbackState.currentMentor.active ? ' (Inactive)' : ''} ·{' '}
+                  One submission per mentor per lab
+                </p>
+              ) : (
+                <p className="text-xs text-gray-500">
+                  Mentor not assigned yet
+                </p>
+              )}
+            </div>
+            {feedbackState.currentSubmission && (
+              <Badge variant="success">Submitted</Badge>
+            )}
+          </div>
+
+          {!feedbackState.currentMentor ? (
+            <p className="rounded-lab bg-blue-light/40 px-4 py-3 text-sm text-deep-blue/70">
+              Mentor not assigned yet. You will be able to submit feedback once
+              a mentor is assigned to your lab.
+            </p>
+          ) : (
+            <form onSubmit={handleFeedbackSubmit} className="space-y-4">
+              {!feedbackState.canSubmit && feedbackState.blockedReason && (
+                <p className="rounded-lab bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+                  🔒 {feedbackState.blockedReason}
+                </p>
+              )}
+
+              <div>
+                <span className="block text-sm font-medium text-deep-blue mb-1.5">
+                  Star Rating (1–5) *
+                </span>
+                <div className="flex items-center gap-2">
+                  {[1, 2, 3, 4, 5].map((star) => {
+                    const active = star <= feedbackRating
+                    return (
+                      <button
+                        key={star}
+                        type="button"
+                        disabled={!feedbackState.canSubmit || feedbackBusy}
+                        aria-label={`Rate ${star} ${star === 1 ? 'star' : 'stars'}`}
+                        onClick={() => {
+                          setFeedbackRating(star)
+                          setFeedbackError('')
+                        }}
+                        className={`text-2xl leading-none transition-transform hover:scale-110 disabled:cursor-not-allowed disabled:opacity-60 ${
+                          active ? 'text-amber-400' : 'text-gray-300'
+                        }`}
+                      >
+                        ★
+                      </button>
+                    )
+                  })}
+                  {feedbackRating > 0 && (
+                    <span className="ml-2 text-xs font-semibold text-deep-blue">
+                      {feedbackRating} / 5
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="mentor-feedback-comment"
+                    className="text-sm font-medium text-deep-blue"
+                  >
+                    Your Comment *
+                  </label>
+                  <span className="text-xs text-gray-500">
+                    {feedbackComment.trim().length} /{' '}
+                    {feedbackState.maxCommentLength}
+                  </span>
+                </div>
+                <textarea
+                  id="mentor-feedback-comment"
+                  rows={3}
+                  maxLength={feedbackState.maxCommentLength}
+                  disabled={!feedbackState.canSubmit || feedbackBusy}
+                  value={feedbackComment}
+                  onChange={(e) => {
+                    setFeedbackComment(e.target.value)
+                    setFeedbackError('')
+                  }}
+                  placeholder={`Share honest feedback for ${feedbackState.currentMentor.name}…`}
+                  className="w-full rounded-lab border border-gray-300 bg-lab-white px-4 py-2.5 text-sm text-deep-blue placeholder:text-gray-400 outline-none focus:border-deep-blue disabled:bg-gray-50 disabled:text-gray-600"
+                />
+              </div>
+
+              {feedbackError && (
+                <p className="text-sm text-seat-reserved">{feedbackError}</p>
+              )}
+
+              {feedbackState.canSubmit && (
+                <Button type="submit" loading={feedbackBusy}>
+                  {feedbackState.currentSubmission
+                    ? 'Update Feedback'
+                    : 'Submit Feedback'}
+                </Button>
+              )}
+            </form>
+          )}
+
+          {feedbackState.previousSubmissions.length > 0 && (
+            <div className="mt-6 border-t border-blue-light pt-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-3">
+                Earlier Feedback Submitted for Previous Mentor(s) on This Lab
+              </p>
+              <div className="space-y-3">
+                {feedbackState.previousSubmissions.map((prev) => (
+                  <div
+                    key={prev.id}
+                    className="rounded-lab border border-blue-light bg-blue-light/20 px-4 py-3 text-sm"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-deep-blue">
+                        Mentor: {prev.mentorName}
+                      </span>
+                      <span className="text-amber-500 font-bold">
+                        {'★'.repeat(prev.rating)}
+                        {'☆'.repeat(5 - prev.rating)} ({prev.rating}/5)
+                      </span>
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-wrap text-gray-700">
+                      {prev.comment}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </Card>
+      )}
     </div>
   )
 }

@@ -109,7 +109,7 @@ export default function MeetMentor() {
     <section className="bg-lab-white">
       <div className="mx-auto max-w-6xl px-4 py-20">
         <h2 className="text-center text-3xl font-bold text-deep-blue sm:text-4xl">
-          Meet Your Mentor
+          Founder
         </h2>
         <Suspense fallback={<MentorSkeleton />}>
           <MentorContent />

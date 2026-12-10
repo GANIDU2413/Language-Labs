@@ -80,6 +80,11 @@ function LoginContent() {
         return
       }
 
+      if (user.role === 'mentor') {
+        router.push('/mentor')
+        return
+      }
+
       if (!user.emailVerified) {
         const verifyUrl = targetRedirect
           ? `/verify-otp?email=${encodeURIComponent(user.email)}&redirect=${encodeURIComponent(targetRedirect)}`

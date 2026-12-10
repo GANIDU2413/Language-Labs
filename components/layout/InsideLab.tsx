@@ -2,6 +2,7 @@ import { Suspense } from 'react'
 import Image from 'next/image'
 import { queryCollection } from '@/lib/firestore'
 import { getYouTubeId } from '@/lib/utils'
+import { isResourceApproved } from '@/lib/resources'
 import type { Resource } from '@/types'
 
 function getTimestampMillis(r: Resource): number {
@@ -20,7 +21,12 @@ async function getLabVideos(): Promise<Resource[]> {
       true
     )
     return free
-      .filter((r) => r.type === 'youtube' && Boolean(r.youtubeUrl))
+      .filter(
+        (r) =>
+          isResourceApproved(r) &&
+          r.type === 'youtube' &&
+          Boolean(r.youtubeUrl)
+      )
       .sort((a, b) => getTimestampMillis(b) - getTimestampMillis(a))
   } catch {
     return []

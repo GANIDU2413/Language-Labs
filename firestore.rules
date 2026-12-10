@@ -21,25 +21,63 @@ service cloud.firestore {
       return signedIn() && userDoc().role == 'admin';
     }
 
+    function isMentor() {
+      return signedIn() && userDoc().role == 'mentor' && userDoc().disabled != true;
+    }
+
+    function isMentorOrAdmin() {
+      return isAdmin() || isMentor();
+    }
+
     function isEnrolled() {
       return signedIn() && userDoc().status == 'enrolled';
     }
 
     // ------------------------------------------------------------ users
     // Students manage their own document; admin manages all.
-    // Self-writes can never touch the privileged fields (role,
-    // dashboardUnlocked, enrolledLabId) — those are admin-only.
+    // Self-writes can never touch privileged or server-locked fields
+    // (role, dashboardUnlocked, enrolledLabId, englishTestTypeId,
+    // testStartedAt, testTakenAt).
 
     match /users/{userId} {
       allow create: if isSelf(userId)
         && request.resource.data.role == 'student'
-        && request.resource.data.dashboardUnlocked == false;
+        && request.resource.data.dashboardUnlocked == false
+        && !('englishTestTypeId' in request.resource.data)
+        && !('testStartedAt' in request.resource.data)
+        && !('testTakenAt' in request.resource.data);
       allow read: if isSelf(userId) || isAdmin();
       allow update: if isAdmin()
         || (isSelf(userId)
             && !request.resource.data.diff(resource.data).affectedKeys()
-                .hasAny(['role', 'dashboardUnlocked', 'enrolledLabId']));
+                .hasAny([
+                  'role',
+                  'disabled',
+                  'disabledAt',
+                  'dashboardUnlocked',
+                  'enrolledLabId',
+                  'englishTestTypeId',
+                  'testStartedAt',
+                  'testTakenAt'
+                ]));
       allow delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------ mentors
+    // Mentor profiles created by Founder/admin. Mentors can read their own
+    // profile; writes go through server-verified API routes or admin.
+
+    match /mentors/{mentorId} {
+      allow read: if isAdmin() || isSelf(mentorId);
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------ labTypes
+    // Public read (for available-labs badges); only admin may write.
+
+    match /labTypes/{typeId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
     }
 
     // ------------------------------------------------------------ labs
@@ -85,28 +123,43 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------ testQuestions
+    // Admin-only direct access. Students receive filtered, answer-stripped
+    // questions through /api/test/init and /api/test/start.
 
     match /testQuestions/{docId} {
-      allow read: if signedIn();
-      allow create, update, delete: if isAdmin();
+      allow read, create, update, delete: if isAdmin();
     }
 
     // ------------------------------------------------------------ testResults
+    // Created and scored server-side via /api/test/submit.
 
     match /testResults/{resultId} {
-      allow create: if signedIn()
-        && request.resource.data.studentId == request.auth.uid;
+      allow create, update, delete: if isAdmin();
       allow read: if isAdmin()
         || (signedIn() && resource.data.studentId == request.auth.uid);
-      allow update, delete: if isAdmin();
     }
 
     // ------------------------------------------------------------ resources
-    // Free resources are public; week-locked ones are for enrolled
-    // students and the admin.
+    // Free approved resources are public; lab-session resources are served and
+    // filtered by approvalStatus, booked lab scope, and lab type on the server
+    // via /api/student/resources. Mentors may read their own uploads.
 
     match /resources/{resourceId} {
-      allow read: if resource.data.isFree == true || isAdmin() || isEnrolled();
+      allow read: if (resource.data.isFree == true
+                      && (!('approvalStatus' in resource.data)
+                          || resource.data.approvalStatus == 'approved'))
+        || isAdmin()
+        || (isMentor() && resource.data.uploadedBy == request.auth.uid);
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------ certificates
+    // Issued server-side via /api/student/certificate with a snapshot of the
+    // booked lab's type name; immutable to students.
+
+    match /certificates/{certId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.studentId == request.auth.uid);
       allow create, update, delete: if isAdmin();
     }
 
@@ -153,6 +206,87 @@ service cloud.firestore {
 
     match /otpCodes/{codeId} {
       allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------ mentorContactLogs
+    // Server-only rate-limiting logs for student "Meet Your Mentor" emails.
+
+    match /mentorContactLogs/{logId} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------ mentorAttendance
+    // Check-in / check-out is strictly validated and written server-side.
+
+    match /mentorAttendance/{recordId} {
+      allow read: if isAdmin()
+        || (isMentor() && resource.data.mentorId == request.auth.uid);
+      allow write: if false;
+    }
+
+    // ------------------------------------------------------------ sessionZoomLinks
+    // Managed server-side by admin, assigned mentor, or approved substitute.
+
+    match /sessionZoomLinks/{linkId} {
+      allow read: if isAdmin()
+        || (isEnrolled() && userDoc().enrolledLabId == resource.data.labId);
+      allow write: if false;
+    }
+
+    // ------------------------------------------------------------ leaveSessionOverrides
+    // Managed server-side when leave requests are approved.
+
+    match /leaveSessionOverrides/{overrideId} {
+      allow read: if isAdmin()
+        || (isMentor()
+            && (resource.data.originalMentorId == request.auth.uid
+                || resource.data.substituteMentorId == request.auth.uid));
+      allow write: if false;
+    }
+
+    // ------------------------------------------------------------ leaveRequests
+    // Created, approved, rejected, and cancelled server-side via /api/mentor/leave
+    // and /api/admin/leave.
+
+    match /leaveRequests/{requestId} {
+      allow read: if isAdmin()
+        || (isMentor() && resource.data.mentorId == request.auth.uid);
+      allow write: if false;
+    }
+
+    // ------------------------------------------------------------ mentorAttendanceAudits
+    // Immutable audit trail of Founder attendance corrections.
+
+    match /mentorAttendanceAudits/{auditId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // ------------------------------------------------------------ mentorFeedback
+    // Students can read only their own submissions; Founder reads all.
+    // Mentors never read directly here (served anonymized without hidden
+    // entries via /api/mentor/feedback). All writes go through firebase-admin.
+
+    match /mentorFeedback/{feedbackId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.studentId == request.auth.uid);
+      allow write: if false;
+    }
+
+    // ------------------------------------------------------------ feedbackRateLimits
+    // Server-only sliding-window timestamps for student feedback rate limiting.
+
+    match /feedbackRateLimits/{studentId} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------ books
+    // Visitors can read only published books; Founder/admin can read all.
+    // All writes go through firebase-admin (/api/admin/books*).
+
+    match /books/{bookId} {
+      allow read: if resource.data.published == true || isAdmin();
+      allow write: if false;
     }
   }
 }

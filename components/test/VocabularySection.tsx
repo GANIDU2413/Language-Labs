@@ -5,10 +5,16 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { shuffleArray } from '@/lib/utils'
 import Button from '@/components/ui/Button'
 import Card from '@/components/ui/Card'
-import type { TestAnswer, VocabularyQuestion } from '@/types'
+import type { TestAnswer } from '@/types'
+
+export interface StudentVocabularyQuestion {
+  id: string
+  sentence: string
+  options: string[]
+}
 
 interface VocabularySectionProps {
-  questions: VocabularyQuestion[]
+  questions: StudentVocabularyQuestion[]
   /** Called with all collected answers when the section is finished */
   onComplete: (answers: TestAnswer[]) => void
 }

@@ -1,7 +1,6 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ListeningQuestion } from '@/types'
 import {
   clearMediaCache,
   isMediaCached,
@@ -35,7 +34,7 @@ export interface UseMediaPreloaderReturn {
  * Prevents test activation until 100% of audio and images are successfully cached.
  */
 export function useMediaPreloader(
-  questions: ListeningQuestion[] | undefined
+  questions: { id?: string; imageUrl: string; audioUrl: string }[] | undefined
 ): UseMediaPreloaderReturn {
   const [items, setItems] = useState<PreloadItemState[]>([])
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')

@@ -9,8 +9,17 @@ service firebase.storage {
 
     function isAdmin() {
       return signedIn()
+        && (request.auth.token.role == 'admin'
+            || firestore.get(/databases/(default)/documents/users/$(request.auth.uid))
+                .data.role == 'admin');
+    }
+
+    function isMentor() {
+      return signedIn()
         && firestore.get(/databases/(default)/documents/users/$(request.auth.uid))
-            .data.role == 'admin';
+            .data.role == 'mentor'
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid))
+            .data.disabled != true;
     }
 
     // ------------------------------------------------ speaking recordings
@@ -30,6 +39,11 @@ service firebase.storage {
     // is controlled by Firestore rules — the file URL is only revealed
     // once the week unlocks.
 
+    match /resources/mentors/{mentorId}/{fileName} {
+      allow read: if true;
+      allow write: if isAdmin() || (isMentor() && request.auth.uid == mentorId);
+    }
+
     match /resources/{allPaths=**} {
       allow read: if true;
       allow write: if isAdmin();
@@ -44,12 +58,40 @@ service firebase.storage {
       allow write: if isAdmin();
     }
 
-    // ------------------------------------------------ mentor profile photo
+    // ------------------------------------------------ founder profile photo
     // Shown on the public homepage.
 
     match /mentor/{fileName} {
       allow read: if true;
       allow write: if isAdmin();
+    }
+
+    // ------------------------------------------------ mentor profile photos
+    // Public read; admin can upload any, mentors can upload their own under mentors/{uid}/.
+
+    match /mentors/{mentorId}/{fileName} {
+      allow read: if true;
+      allow write: if isAdmin() || (isMentor() && request.auth.uid == mentorId);
+    }
+
+    // ------------------------------------------------ bookstore books & covers
+    // Public and student reads are denied in Storage (PDFs are served only
+    // through /api/bookstore/[bookId]/pdf). Only the Founder/admin can read
+    // (for upload token generation) and write, with strict file-name,
+    // contentType, and size enforcement.
+
+    match /books/{bookId}/{fileName} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin()
+        && (
+          (fileName.matches('book-.*\\.pdf')
+            && request.resource.contentType == 'application/pdf'
+            && request.resource.size <= 25 * 1024 * 1024)
+          || (fileName.matches('cover-.*\\.jpg')
+            && request.resource.contentType in ['image/jpeg', 'image/png', 'image/webp']
+            && request.resource.size <= 2 * 1024 * 1024)
+        );
+      allow delete: if isAdmin();
     }
 
     // Everything else is denied by default.

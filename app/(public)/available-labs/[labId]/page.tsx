@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
-import { doc, onSnapshot } from 'firebase/firestore'
+import { doc, getDoc, onSnapshot } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { formatDate } from '@/lib/utils'
 import SeatPicker from '@/components/lab/SeatPicker'
@@ -12,7 +12,7 @@ import Button from '@/components/ui/Button'
 import Card from '@/components/ui/Card'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
 import { useAuth } from '@/hooks/useAuth'
-import type { Lab } from '@/types'
+import type { Lab, LabType } from '@/types'
 
 const courseTopics = [
   'Vocabulary',
@@ -33,6 +33,7 @@ export default function LabDetailPage() {
   const { firebaseUser } = useAuth()
 
   const [lab, setLab] = useState<Lab | null>(null)
+  const [labTypeName, setLabTypeName] = useState<string | null>(null)
   const [notFound, setNotFound] = useState(false)
   const [selectedDesk, setSelectedDesk] = useState<number | null>(null)
   const [secondsLeft, setSecondsLeft] = useState(URGENCY_MINUTES * 60)
@@ -61,7 +62,19 @@ export default function LabDetailPage() {
           setNotFound(true)
           return
         }
-        setLab({ id: snap.id, ...snap.data() } as Lab)
+        const loadedLab = { id: snap.id, ...snap.data() } as Lab
+        setLab(loadedLab)
+        if (loadedLab.labTypeId) {
+          getDoc(doc(db, 'labTypes', loadedLab.labTypeId))
+            .then((typeSnap) => {
+              setLabTypeName(
+                typeSnap.exists() ? (typeSnap.data() as LabType).name : null
+              )
+            })
+            .catch(() => setLabTypeName(null))
+        } else {
+          setLabTypeName(null)
+        }
       },
       () => setNotFound(true)
     )
@@ -122,7 +135,12 @@ export default function LabDetailPage() {
       {/* Lab details */}
       <Card className="mt-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <h1 className="text-2xl font-bold text-deep-blue">{lab.name}</h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold text-deep-blue">{lab.name}</h1>
+            {labTypeName && (
+              <Badge variant="info">🏷️ {labTypeName}</Badge>
+            )}
+          </div>
           <Badge variant={lab.status === 'ongoing' ? 'success' : 'info'}>
             {lab.status === 'ongoing' ? 'Ongoing' : 'Not Started'}
           </Badge>

@@ -25,7 +25,12 @@ export const MINI_IMAGES: string[] = Array.from(
   (_, i) => `/images/mini-images/mini-c-${i + 1}.png`
 )
 
-export interface StyledResource extends Resource {
+export interface StyleableResource {
+  thumbnailImage?: string
+  thumbnailUrl?: string
+}
+
+export type StyledResource<T extends StyleableResource = Resource> = T & {
   cardColor: CardColor
   assignedImage: string
 }
@@ -35,12 +40,12 @@ export interface StyledResource extends Resource {
  * cards (horizontally or in multi-column rows) share the exact same background
  * color or thumbnail image.
  */
-export function assignCardStyles(
-  resources: Resource[],
+export function assignCardStyles<T extends StyleableResource>(
+  resources: T[],
   avoidColor?: string,
   avoidImage?: string
-): StyledResource[] {
-  const result: StyledResource[] = []
+): StyledResource<T>[] {
+  const result: StyledResource<T>[] = []
 
   for (let i = 0; i < resources.length; i++) {
     const res = resources[i]

@@ -5,9 +5,9 @@ import Image from 'next/image'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { doc, setDoc, Timestamp } from 'firebase/firestore'
-import { db } from '@/lib/firebase'
+import { apiFetch } from '@/lib/apiClient'
 import { getCollection } from '@/lib/firestore'
+import { formatLabTypeSummary, matchesLabType } from '@/lib/labTypes'
 import { uploadFileWithProgress } from '@/lib/storage'
 import {
   FormActions,
@@ -16,11 +16,12 @@ import {
   textareaClass,
   VocabularyForm,
 } from '@/components/admin/QuestionForms'
+import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import Card from '@/components/ui/Card'
 import Input from '@/components/ui/Input'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
-import type { ListeningQuestion, TestQuestions } from '@/types'
+import type { LabType, ListeningQuestion, TestQuestions } from '@/types'
 
 type Section = 'reading' | 'vocabulary' | 'listening' | 'speaking'
 
@@ -150,6 +151,8 @@ function ListeningForm({
 export default function TestMaterialsPage() {
   const [docId, setDocId] = useState('level-test')
   const [bank, setBank] = useState<Bank | null>(null)
+  const [labTypes, setLabTypes] = useState<LabType[]>([])
+  const [filterTypeId, setFilterTypeId] = useState<string>('all')
   const [tab, setTab] = useState<Section>('reading')
   const [formOpen, setFormOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -159,8 +162,12 @@ export default function TestMaterialsPage() {
   const [speakingText, setSpeakingText] = useState('')
 
   useEffect(() => {
-    getCollection<TestQuestions>('testQuestions')
-      .then((docs) => {
+    Promise.all([
+      getCollection<TestQuestions>('testQuestions'),
+      getCollection<LabType>('labTypes'),
+    ])
+      .then(([docs, types]) => {
+        setLabTypes(types.sort((a, b) => a.name.localeCompare(b.name)))
         const existing = docs[0]
         if (existing) {
           setDocId(existing.id)
@@ -178,12 +185,13 @@ export default function TestMaterialsPage() {
       .catch(() => setBank(emptyBank))
   }, [])
 
+  const typeNamesById = Object.fromEntries(labTypes.map((t) => [t.id, t.name]))
+
   async function persist(update: Partial<Bank>): Promise<void> {
-    await setDoc(
-      doc(db, 'testQuestions', docId),
-      { ...update, updatedAt: Timestamp.now() },
-      { merge: true }
-    )
+    await apiFetch('/api/admin/test-materials', {
+      method: 'PUT',
+      body: JSON.stringify({ docId, ...update }),
+    })
     setBank((current) => (current ? { ...current, ...update } : current))
   }
 
@@ -207,8 +215,10 @@ export default function TestMaterialsPage() {
       await persist({ [section]: updated } as Partial<Bank>)
       setMessage('✅ Saved.')
       closeForm()
-    } catch {
-      setMessage('❌ Save failed. Please try again.')
+    } catch (err) {
+      setMessage(
+        `❌ ${err instanceof Error ? err.message : 'Save failed. Please try again.'}`
+      )
     } finally {
       setSaving(false)
     }
@@ -222,8 +232,10 @@ export default function TestMaterialsPage() {
     const list = bank[section] as { id: string }[]
     try {
       await persist({ [section]: list.filter((q) => q.id !== id) } as Partial<Bank>)
-    } catch {
-      setMessage('❌ Delete failed. Please try again.')
+    } catch (err) {
+      setMessage(
+        `❌ ${err instanceof Error ? err.message : 'Delete failed. Please try again.'}`
+      )
     }
   }
 
@@ -261,9 +273,11 @@ export default function TestMaterialsPage() {
       await persist({ listening: updated })
       setMessage('✅ Saved.')
       closeForm()
-    } catch {
+    } catch (err) {
       setUploadPct({})
-      setMessage('❌ Save failed. Please try again.')
+      setMessage(
+        `❌ ${err instanceof Error ? err.message : 'Save failed. Please try again.'}`
+      )
     } finally {
       setSaving(false)
     }
@@ -282,8 +296,10 @@ export default function TestMaterialsPage() {
       })
       setMessage('✅ Speaking topic saved.')
       setFormOpen(false)
-    } catch {
-      setMessage('❌ Save failed. Please try again.')
+    } catch (err) {
+      setMessage(
+        `❌ ${err instanceof Error ? err.message : 'Save failed. Please try again.'}`
+      )
     } finally {
       setSaving(false)
     }
@@ -402,16 +418,22 @@ export default function TestMaterialsPage() {
               <Card>
                 {tab === 'reading' && (
                   <ReadingForm
+                    key={editingId ?? 'new-reading'}
                     initial={bank.reading.find((q) => q.id === editingId)}
                     saving={saving}
+                    labTypes={labTypes}
+                    enableLabTypes
                     onSave={(q) => saveListItem('reading', q)}
                     onCancel={closeForm}
                   />
                 )}
                 {tab === 'vocabulary' && (
                   <VocabularyForm
+                    key={editingId ?? 'new-vocab'}
                     initial={bank.vocabulary.find((q) => q.id === editingId)}
                     saving={saving}
+                    labTypes={labTypes}
+                    enableLabTypes
                     onSave={(q) => saveListItem('vocabulary', q)}
                     onCancel={closeForm}
                   />
@@ -438,34 +460,80 @@ export default function TestMaterialsPage() {
               </Card>
             )}
 
+            {/* Lab Type filter for Reading & Vocabulary */}
+            {(tab === 'reading' || tab === 'vocabulary') && labTypes.length > 0 && (
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-gray-500">
+                  Filter by Lab Type:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFilterTypeId('all')}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                    filterTypeId === 'all'
+                      ? 'bg-deep-blue text-lab-white'
+                      : 'bg-lab-white text-gray-600 hover:bg-blue-light'
+                  }`}
+                >
+                  All
+                </button>
+                {labTypes.map((lt) => (
+                  <button
+                    key={lt.id}
+                    type="button"
+                    onClick={() => setFilterTypeId(lt.id)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                      filterTypeId === lt.id
+                        ? 'bg-deep-blue text-lab-white'
+                        : 'bg-lab-white text-gray-600 hover:bg-blue-light'
+                    }`}
+                  >
+                    {lt.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* Existing questions */}
             <div className="mt-6 flex flex-col gap-3">
               {tab === 'reading' &&
-                bank.reading.map((q) => (
-                  <QuestionRow
-                    key={q.id}
-                    title={q.questions[0]?.question ?? '(no question)'}
-                    subtitle={q.paragraph.slice(0, 90) + (q.paragraph.length > 90 ? '…' : '')}
-                    onEdit={() => {
-                      setEditingId(q.id)
-                      setFormOpen(true)
-                    }}
-                    onDelete={() => deleteListItem('reading', q.id)}
-                  />
-                ))}
+                bank.reading
+                  .filter(
+                    (q) =>
+                      filterTypeId === 'all' || matchesLabType(q, filterTypeId)
+                  )
+                  .map((q) => (
+                    <QuestionRow
+                      key={q.id}
+                      title={q.questions[0]?.question ?? '(no question)'}
+                      subtitle={q.paragraph.slice(0, 90) + (q.paragraph.length > 90 ? '…' : '')}
+                      badge={formatLabTypeSummary(q, typeNamesById)}
+                      onEdit={() => {
+                        setEditingId(q.id)
+                        setFormOpen(true)
+                      }}
+                      onDelete={() => deleteListItem('reading', q.id)}
+                    />
+                  ))}
               {tab === 'vocabulary' &&
-                bank.vocabulary.map((q) => (
-                  <QuestionRow
-                    key={q.id}
-                    title={q.sentence}
-                    subtitle={`Correct: ${q.correctAnswer}`}
-                    onEdit={() => {
-                      setEditingId(q.id)
-                      setFormOpen(true)
-                    }}
-                    onDelete={() => deleteListItem('vocabulary', q.id)}
-                  />
-                ))}
+                bank.vocabulary
+                  .filter(
+                    (q) =>
+                      filterTypeId === 'all' || matchesLabType(q, filterTypeId)
+                  )
+                  .map((q) => (
+                    <QuestionRow
+                      key={q.id}
+                      title={q.sentence}
+                      subtitle={`Correct: ${q.correctAnswer}`}
+                      badge={formatLabTypeSummary(q, typeNamesById)}
+                      onEdit={() => {
+                        setEditingId(q.id)
+                        setFormOpen(true)
+                      }}
+                      onDelete={() => deleteListItem('vocabulary', q.id)}
+                    />
+                  ))}
               {tab === 'listening' &&
                 bank.listening.map((q) => (
                   <QuestionRow
@@ -511,12 +579,14 @@ export default function TestMaterialsPage() {
 function QuestionRow({
   title,
   subtitle,
+  badge,
   preview,
   onEdit,
   onDelete,
 }: {
   title: string
   subtitle: string
+  badge?: string
   preview?: React.ReactNode
   onEdit: () => void
   onDelete: () => void
@@ -524,6 +594,11 @@ function QuestionRow({
   return (
     <Card className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
+        {badge && (
+          <div className="mb-1.5">
+            <Badge variant="info">🏷️ {badge}</Badge>
+          </div>
+        )}
         <p className="font-medium text-deep-blue">{title}</p>
         <p className="mt-0.5 text-sm text-gray-500">{subtitle}</p>
         {preview && <div className="mt-2">{preview}</div>}

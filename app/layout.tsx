@@ -18,6 +18,9 @@ export const metadata: Metadata = {
   title: "Language Labs — Your Safe Space to Try, Test & Talk",
   description:
     "Learn English the scientific way. Take a free level test, book one of just 6 seats per lab, and build fluent, fearless English in 16 guided sessions over 8 weeks.",
+  icons: {
+    icon: [{ url: "/images/favicon.png", type: "image/png" }],
+  },
   openGraph: {
     title: "Language Labs — Your Safe Space to Try, Test & Talk",
     description:

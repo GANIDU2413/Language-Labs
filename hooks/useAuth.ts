@@ -23,9 +23,11 @@ export function setAuthCookie(
   const value =
     user.role === 'admin'
       ? 'admin'
-      : user.dashboardUnlocked
-        ? 'student:confirmed'
-        : 'student'
+      : user.role === 'mentor'
+        ? 'mentor'
+        : user.dashboardUnlocked
+          ? 'student:confirmed'
+          : 'student'
   document.cookie = `${AUTH_COOKIE}=${value}; path=/; max-age=${60 * 60 * 24 * 30}; samesite=lax`
 }
 
@@ -99,6 +101,9 @@ export function useAuth() {
     firebaseUser,
     loading,
     isAdmin: user?.role === 'admin',
+    isFounder: user?.role === 'admin',
+    isMentor: user?.role === 'mentor',
+    canMentor: user?.role === 'admin' || user?.role === 'mentor',
     isStudent: user?.role === 'student',
     /** Payment confirmed by admin — dashboard is unlocked */
     isConfirmed: user?.dashboardUnlocked === true,

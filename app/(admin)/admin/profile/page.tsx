@@ -31,6 +31,15 @@ import type { MentorProfile } from '@/types'
 const profileSchema = z.object({
   firstName: z.string().min(2, 'First name must be at least 2 characters'),
   lastName: z.string().min(2, 'Last name must be at least 2 characters'),
+  whatsappNumber: z
+    .string()
+    .trim()
+    .refine(
+      (v) => v === '' || /^(?:\+94|0)7\d{8}$|^\+?\d{9,15}$/.test(v),
+      'Enter a valid WhatsApp number (e.g. 0771234567 or +94771234567)'
+    )
+    .optional(),
+  experience: z.string().trim().optional(),
   introduction: z.string().min(10, 'Write a short introduction'),
   qualifications: z.string().min(2, 'Add at least one qualification'),
   teachingStyle: z.string().min(10, 'Describe your teaching style'),
@@ -86,6 +95,8 @@ export default function AdminProfilePage() {
           reset({
             firstName: mentor.firstName,
             lastName: mentor.lastName,
+            whatsappNumber: mentor.whatsappNumber ?? '',
+            experience: mentor.experience ?? '',
             introduction: mentor.introduction,
             qualifications: mentor.qualifications.join(', '),
             teachingStyle: mentor.teachingStyle,
@@ -122,6 +133,12 @@ export default function AdminProfilePage() {
         firstName: formatName(data.firstName),
         lastName: formatName(data.lastName),
         ...(url ? { photoUrl: url } : {}),
+        ...(data.whatsappNumber?.trim()
+          ? { whatsappNumber: data.whatsappNumber.trim() }
+          : {}),
+        ...(data.experience?.trim()
+          ? { experience: data.experience.trim() }
+          : {}),
         introduction: data.introduction.trim(),
         qualifications: data.qualifications
           .split(',')
@@ -183,9 +200,9 @@ export default function AdminProfilePage() {
 
   return (
     <div className="px-4 py-8 sm:px-8">
-      <h1 className="text-2xl font-bold text-deep-blue">Profile ⚙️</h1>
+      <h1 className="text-2xl font-bold text-deep-blue">Founder Profile ⚙️</h1>
       <p className="mt-1 text-sm text-gray-500">
-        This is what students see in the “Meet Your Mentor” section.
+        This is what students see in the “Founder” section on the homepage, and your details when acting as a mentor.
       </p>
 
       <div className="mt-6 grid grid-cols-1 items-start gap-8 lg:grid-cols-2">
@@ -254,6 +271,24 @@ export default function AdminProfilePage() {
                   required
                   register={register('lastName')}
                   error={errors.lastName?.message}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Input
+                  label="WhatsApp Number"
+                  name="whatsappNumber"
+                  type="tel"
+                  placeholder="0771234567"
+                  register={register('whatsappNumber')}
+                  error={errors.whatsappNumber?.message}
+                />
+                <Input
+                  label="Teaching Experience"
+                  name="experience"
+                  placeholder="e.g. 10+ years teaching IELTS & Spoken English"
+                  register={register('experience')}
+                  error={errors.experience?.message}
                 />
               </div>
 
@@ -355,7 +390,7 @@ export default function AdminProfilePage() {
           </p>
           <Card>
             <h2 className="text-center text-xl font-bold text-deep-blue">
-              Meet Your Mentor
+              Founder
             </h2>
             <div className="mt-6 flex flex-col items-center text-center">
               <div className="relative h-28 w-28 overflow-hidden rounded-full border-4 border-blue-light bg-blue-light">

@@ -14,6 +14,7 @@ import {
   type WriteBatch,
 } from 'firebase/firestore'
 import { db } from './firebase'
+import { apiFetch } from './apiClient'
 import { deleteFile } from './storage'
 import type {
   AttendanceRecord,
@@ -27,7 +28,10 @@ import type {
 /** All Firestore collection names used by the app */
 export type CollectionName =
   | 'users'
+  | 'mentors'
   | 'labs'
+  | 'labTypes'
+  | 'certificates'
   | 'bookings'
   | 'waitingList'
   | 'testQuestions'
@@ -38,6 +42,7 @@ export type CollectionName =
   | 'attendance'
   | 'otpCodes'
   | 'suggestions'
+  | 'books'
 
 /**
  * Add a new document with an auto-generated id.
@@ -178,9 +183,8 @@ export async function setStudentDisabled(
 
   // Synchronize with backend Firebase Auth
   try {
-    await fetch(`/api/admin/students/${studentId}`, {
+    await apiFetch(`/api/admin/students/${studentId}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ disabled }),
     })
   } catch (err) {
@@ -209,9 +213,8 @@ export async function purgeStudentData(
 
     // 1. Backend Auth and OTP code cleanup
     try {
-      await fetch(`/api/admin/students/${studentId}`, {
+      await apiFetch(`/api/admin/students/${studentId}`, {
         method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: cleanEmail }),
       })
     } catch (err) {

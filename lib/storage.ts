@@ -48,3 +48,8 @@ export async function deleteFile(path: string): Promise<void> {
 export async function getFileURL(path: string): Promise<string> {
   return getDownloadURL(ref(storage, path))
 }
+
+/** Build a unique Firebase Storage path for an uploaded file */
+export function buildTimestampedStoragePath(prefix: string, fileName: string): string {
+  return `${prefix}-${Date.now()}-${fileName}`
+}

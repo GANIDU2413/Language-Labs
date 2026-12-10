@@ -4,25 +4,32 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { signOut } from 'firebase/auth'
-import { collection, onSnapshot, query, where } from 'firebase/firestore'
+import { collection, doc, onSnapshot, query, where } from 'firebase/firestore'
 import { auth, db } from '@/lib/firebase'
 import { clearAuthCookie, useAuth } from '@/hooks/useAuth'
 import Logo from '@/components/layout/Logo'
+import SidebarProfileAvatar from '@/components/layout/SidebarProfileAvatar'
 
 const navItems = [
   { href: '/admin', icon: '🏠', label: 'Dashboard' },
   { href: '/admin/students', icon: '👥', label: 'Student Details' },
+  { href: '/admin/mentors', icon: '🧑‍🏫', label: 'Mentors' },
+  { href: '/admin/lab-types', icon: '🏷️', label: 'Lab Types' },
   { href: '/admin/labs/new', icon: '➕', label: 'New Lab Creation' },
   { href: '/admin/labs/not-started', icon: '🧪', label: 'New Labs' },
   { href: '/admin/labs/ongoing', icon: '⚗️', label: 'Ongoing Labs' },
   { href: '/admin/attendance', icon: '📋', label: 'Attendance' },
+  { href: '/admin/mentor-attendance', icon: '🕒', label: 'Mentor Attendance' },
+  { href: '/admin/leave', icon: '🗓️', label: 'Leave Requests' },
   { href: '/admin/resources', icon: '📁', label: 'Upload Resources' },
+  { href: '/admin/bookstore', icon: '📚', label: 'Bookstore' },
   { href: '/admin/test-materials', icon: '📝', label: 'Tests Materials' },
   { href: '/admin/speaking-review', icon: '🎙️', label: 'Review Speaking Tests' },
   { href: '/admin/inclass-test', icon: '⏱️', label: 'In-Class Test' },
   { href: '/admin/waiting-list', icon: '⏳', label: 'Waiting List' },
+  { href: '/admin/feedback', icon: '⭐', label: 'Mentor Feedback' },
   { href: '/admin/suggestions', icon: '💡', label: 'Suggestions' },
-  { href: '/admin/profile', icon: '🧑‍🔬', label: 'Mentor Profile' },
+  { href: '/admin/profile', icon: '🧑‍🔬', label: 'Founder Profile' },
   { href: '/admin/settings', icon: '⚙️', label: 'Site Settings' },
 ]
 
@@ -32,6 +39,21 @@ export default function AdminSidebar() {
   const { user } = useAuth()
   const [unreviewedCount, setUnreviewedCount] = useState(0)
   const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0)
+  const [pendingLeaveCount, setPendingLeaveCount] = useState(0)
+  const [photoUrl, setPhotoUrl] = useState<string | undefined>()
+
+  // Live Founder profile photo from admins/profile
+  useEffect(() => {
+    const unsubscribe = onSnapshot(
+      doc(db, 'admins', 'profile'),
+      (snap) => {
+        const data = snap.data() as { photoUrl?: string } | undefined
+        setPhotoUrl(data?.photoUrl)
+      },
+      () => setPhotoUrl(undefined)
+    )
+    return unsubscribe
+  }, [])
 
   // Live count of speaking tests waiting for review
   useEffect(() => {
@@ -50,6 +72,16 @@ export default function AdminSidebar() {
       where('paymentStatus', '==', 'pending')
     )
     const unsubscribe = onSnapshot(q, (snap) => setPendingPaymentsCount(snap.size))
+    return unsubscribe
+  }, [])
+
+  // Live count of pending mentor leave requests
+  useEffect(() => {
+    const q = query(
+      collection(db, 'leaveRequests'),
+      where('status', '==', 'pending')
+    )
+    const unsubscribe = onSnapshot(q, (snap) => setPendingLeaveCount(snap.size))
     return unsubscribe
   }, [])
 
@@ -74,6 +106,12 @@ export default function AdminSidebar() {
     </span>
   )
 
+  const leaveBadge = pendingLeaveCount > 0 && (
+    <span className="ml-auto rounded-full bg-seat-reserved px-2 py-0.5 text-xs font-bold text-lab-white">
+      {pendingLeaveCount}
+    </span>
+  )
+
   return (
     <>
       {/* Desktop sidebar */}
@@ -85,14 +123,18 @@ export default function AdminSidebar() {
 
         {/* Admin profile */}
         <div className="flex items-center gap-3 border-b border-white/10 px-5 py-5">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-electric-blue text-xl">
-            🧑‍🔬
-          </span>
+          <SidebarProfileAvatar
+            photoUrl={photoUrl}
+            firstName={user?.firstName}
+            lastName={user?.lastName}
+            fullName={user?.fullName}
+            email={user?.email}
+          />
           <div className="min-w-0">
             <p className="truncate font-semibold text-lab-white">
-              {user?.fullName ?? 'Admin'}
+              {user?.fullName ?? 'Founder'}
             </p>
-            <p className="text-xs text-electric-blue">Lab Administrator</p>
+            <p className="text-xs text-electric-blue">Founder</p>
           </div>
         </div>
 
@@ -113,6 +155,7 @@ export default function AdminSidebar() {
                   <span className="truncate">{item.label}</span>
                   {item.href === '/admin/speaking-review' && reviewBadge}
                   {item.href === '/admin/labs/not-started' && paymentsBadge}
+                  {item.href === '/admin/leave' && leaveBadge}
                 </Link>
               </li>
             ))}
@@ -155,6 +198,11 @@ export default function AdminSidebar() {
                         {pendingPaymentsCount}
                       </span>
                     )}
+                  {item.href === '/admin/leave' && pendingLeaveCount > 0 && (
+                    <span className="absolute right-1 top-0 flex h-4 w-4 items-center justify-center rounded-full bg-seat-reserved text-[10px] font-bold text-lab-white">
+                      {pendingLeaveCount}
+                    </span>
+                  )}
                 </span>
                 <span className="w-full truncate text-[10px] text-lab-white">
                   {item.label}

@@ -6,16 +6,24 @@ import Button from '@/components/ui/Button'
 import Card from '@/components/ui/Card'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
 import { getCachedMediaUrl } from '@/lib/mediaPreloader'
-import type { ListeningQuestion, TestAnswer } from '@/types'
+import type { TestAnswer } from '@/types'
+
+export interface StudentListeningQuestion {
+  id: string
+  imageUrl: string
+  audioUrl: string
+  question: string
+  options: string[]
+}
 
 interface ListeningSectionProps {
-  questions: ListeningQuestion[]
+  questions: StudentListeningQuestion[]
   /** Called with all collected answers when the section is finished */
   onComplete: (answers: TestAnswer[]) => void
 }
 
 interface QuestionCardProps {
-  question: ListeningQuestion
+  question: StudentListeningQuestion
   selected: number | null
   onSelect: (index: number) => void
 }

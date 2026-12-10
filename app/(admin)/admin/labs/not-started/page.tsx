@@ -4,25 +4,32 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   collection,
-  deleteField,
   doc,
   onSnapshot,
   query,
   Timestamp,
-  updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
-import { removeStudentFromWaitingList } from '@/lib/firestore'
+import { apiFetch } from '@/lib/apiClient'
+import { emailHeaderHtml } from '@/lib/emailHeader'
+import { getCollection, removeStudentFromWaitingList } from '@/lib/firestore'
+import {
+  formatScheduleDisplay,
+  isValid24HourTime,
+  resolveLabSchedule,
+  timeToMinutes,
+} from '@/lib/schedule'
 import { formatDate } from '@/lib/utils'
+import StructuredScheduleField from '@/components/admin/StructuredScheduleField'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import Card from '@/components/ui/Card'
 import Input from '@/components/ui/Input'
 import { CardGridSkeleton } from '@/components/ui/Skeleton'
 import { toast } from '@/hooks/useToast'
-import type { Booking, Lab } from '@/types'
+import type { Booking, Lab, LabType, UnifiedMentor, Weekday } from '@/types'
 
 type DialogState = {
   booking: Booking
@@ -33,9 +40,17 @@ type DialogState = {
 interface EditLabFormState {
   id: string
   name: string
+  labTypeId: string
+  originalLabTypeId: string
+  mentorId: string
+  hasEnrolledStudents: boolean
   duration: string
   startDate: string
-  schedule: string
+  legacySchedule: string
+  scheduleNeedsReview: boolean
+  scheduleDays: Weekday[]
+  scheduleStartTime: string
+  scheduleEndTime: string
   fee: string
 }
 
@@ -52,9 +67,7 @@ function confirmedEmailHtml(name: string, lab: Lab, loginUrl: string): string {
   return `
 <div style="font-family:Arial,Helvetica,sans-serif;background:#E6F1FB;padding:24px;">
   <div style="max-width:520px;margin:0 auto;background:#FFFFFF;border-radius:12px;overflow:hidden;">
-    <div style="background:#0A1628;padding:24px;text-align:center;">
-      <span style="font-size:20px;font-weight:bold;color:#FFFFFF;">🧪 Language <span style="color:#1E90FF;">Labs</span></span>
-    </div>
+    ${emailHeaderHtml()}
     <div style="padding:28px;color:#0A1628;font-size:15px;line-height:1.6;">
       <p>Hi ${name},</p>
       <p>🎉 <strong>Congratulations — your seat is officially confirmed!</strong>
@@ -78,9 +91,7 @@ function rejectedEmailHtml(name: string, lab: Lab): string {
   return `
 <div style="font-family:Arial,Helvetica,sans-serif;background:#E6F1FB;padding:24px;">
   <div style="max-width:520px;margin:0 auto;background:#FFFFFF;border-radius:12px;overflow:hidden;">
-    <div style="background:#0A1628;padding:24px;text-align:center;">
-      <span style="font-size:20px;font-weight:bold;color:#FFFFFF;">🧪 Language <span style="color:#1E90FF;">Labs</span></span>
-    </div>
+    ${emailHeaderHtml()}
     <div style="padding:28px;color:#0A1628;font-size:15px;line-height:1.6;">
       <p>Hi ${name},</p>
       <p>Unfortunately we couldn't verify your payment for <strong>${lab.name}</strong>,
@@ -109,15 +120,51 @@ export default function NotStartedLabsPage() {
   const [editModal, setEditModal] = useState<EditLabFormState | null>(null)
   const [editBusy, setEditBusy] = useState(false)
   const [editErrors, setEditErrors] = useState<Record<string, string>>({})
+  const [confirmTypeChange, setConfirmTypeChange] = useState(false)
+  const [labTypes, setLabTypes] = useState<LabType[]>([])
+  const [mentors, setMentors] = useState<UnifiedMentor[]>([])
+
+  useEffect(() => {
+    Promise.all([
+      getCollection<LabType>('labTypes'),
+      apiFetch<{ directory: UnifiedMentor[] }>('/api/admin/mentors').catch(() => ({
+        directory: [] as UnifiedMentor[],
+      })),
+    ])
+      .then(([types, mentorData]) => {
+        setLabTypes(types.sort((a, b) => a.name.localeCompare(b.name)))
+        setMentors(mentorData.directory ?? [])
+      })
+      .catch(() => {
+        setLabTypes([])
+        setMentors([])
+      })
+  }, [])
+
+  const labTypeNameById = Object.fromEntries(labTypes.map((t) => [t.id, t.name]))
+  const mentorById = Object.fromEntries(mentors.map((m) => [m.uid, m]))
 
   function handleOpenEdit(lab: Lab) {
     setEditErrors({})
+    setConfirmTypeChange(false)
+    const hasEnrolled =
+      (lab.seats ?? []).some((s) => s.status !== 'available') ||
+      (bookingsByLab[lab.id] ?? []).some((b) => b.paymentStatus !== 'rejected')
+    const resolved = resolveLabSchedule(lab)
     setEditModal({
       id: lab.id,
       name: lab.name || '',
+      labTypeId: lab.labTypeId || '',
+      originalLabTypeId: lab.labTypeId || '',
+      mentorId: lab.mentorId || '',
+      hasEnrolledStudents: hasEnrolled,
       duration: lab.duration || '',
       startDate: timestampToDateInput(lab.startDate),
-      schedule: lab.schedule || '',
+      legacySchedule: lab.schedule || '',
+      scheduleNeedsReview: resolved.needsReview,
+      scheduleDays: resolved.schedule?.daysOfWeek ?? [],
+      scheduleStartTime: resolved.schedule?.startTime ?? '',
+      scheduleEndTime: resolved.schedule?.endTime ?? '',
       fee: lab.fee !== undefined && lab.fee !== null ? String(lab.fee) : '',
     })
   }
@@ -133,6 +180,10 @@ export default function NotStartedLabsPage() {
       errors.name = 'Lab name must be at least 2 characters.'
     }
 
+    if (!editModal.labTypeId) {
+      errors.labTypeId = 'Lab Type is required.'
+    }
+
     if (!editModal.duration.trim()) {
       errors.duration = 'Time duration is required.'
     }
@@ -143,8 +194,18 @@ export default function NotStartedLabsPage() {
       errors.startDate = 'Please enter a valid start date.'
     }
 
-    if (!editModal.schedule.trim()) {
-      errors.schedule = 'Class schedule is required.'
+    if (editModal.scheduleDays.length === 0) {
+      errors.schedule = 'Select at least one session weekday.'
+    } else if (
+      !isValid24HourTime(editModal.scheduleStartTime) ||
+      !isValid24HourTime(editModal.scheduleEndTime)
+    ) {
+      errors.schedule = 'Enter valid start and end times.'
+    } else if (
+      timeToMinutes(editModal.scheduleStartTime) >=
+      timeToMinutes(editModal.scheduleEndTime)
+    ) {
+      errors.schedule = 'End time must be after start time.'
     }
 
     let parsedFee: number | null = null
@@ -162,6 +223,15 @@ export default function NotStartedLabsPage() {
       return
     }
 
+    if (
+      editModal.hasEnrolledStudents &&
+      editModal.labTypeId !== editModal.originalLabTypeId &&
+      !confirmTypeChange
+    ) {
+      setConfirmTypeChange(true)
+      return
+    }
+
     setEditBusy(true)
     setEditErrors({})
 
@@ -170,20 +240,26 @@ export default function NotStartedLabsPage() {
       const dateObj = new Date(y, m - 1, d, 12, 0, 0)
       const newStartDate = Timestamp.fromDate(dateObj)
 
-      const updatePayload: Record<string, any> = {
-        name: editModal.name.trim(),
-        duration: editModal.duration.trim(),
-        startDate: newStartDate,
-        schedule: editModal.schedule.trim(),
-      }
+      await apiFetch(`/api/admin/labs/${editModal.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: editModal.name.trim(),
+          labTypeId: editModal.labTypeId,
+          mentorId: editModal.mentorId ? editModal.mentorId : null,
+          duration: editModal.duration.trim(),
+          startDate: editModal.startDate,
+          scheduleDays: editModal.scheduleDays,
+          scheduleStartTime: editModal.scheduleStartTime,
+          scheduleEndTime: editModal.scheduleEndTime,
+          fee: parsedFee,
+        }),
+      })
 
-      if (parsedFee !== null) {
-        updatePayload.fee = parsedFee
-      } else {
-        updatePayload.fee = deleteField()
-      }
-
-      await updateDoc(doc(db, 'labs', editModal.id), updatePayload)
+      const formattedSchedule = formatScheduleDisplay({
+        daysOfWeek: editModal.scheduleDays,
+        startTime: editModal.scheduleStartTime,
+        endTime: editModal.scheduleEndTime,
+      })
 
       setLabs((current) =>
         current?.map((lab) =>
@@ -191,9 +267,15 @@ export default function NotStartedLabsPage() {
             ? {
                 ...lab,
                 name: editModal.name.trim(),
+                labTypeId: editModal.labTypeId,
+                mentorId: editModal.mentorId || undefined,
                 duration: editModal.duration.trim(),
                 startDate: newStartDate,
-                schedule: editModal.schedule.trim(),
+                schedule: formattedSchedule,
+                scheduleDays: editModal.scheduleDays,
+                scheduleStartTime: editModal.scheduleStartTime,
+                scheduleEndTime: editModal.scheduleEndTime,
+                scheduleTimezone: 'Asia/Colombo',
                 ...(parsedFee !== null ? { fee: parsedFee } : { fee: undefined }),
               }
             : lab
@@ -202,10 +284,14 @@ export default function NotStartedLabsPage() {
 
       toast.success('Lab details updated successfully! ✨')
       setEditModal(null)
+      setConfirmTypeChange(false)
     } catch (err) {
-      console.error('Failed to update lab:', err)
-      setEditErrors({ form: 'Could not update the lab. Please try again.' })
-      toast.error('Could not update the lab. Please try again.')
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not update the lab. Please try again.'
+      setEditErrors({ form: msg })
+      toast.error(msg)
     } finally {
       setEditBusy(false)
     }
@@ -510,6 +596,19 @@ export default function NotStartedLabsPage() {
                       <h2 className="text-lg font-bold text-deep-blue">
                         {lab.name}
                       </h2>
+                      <Badge variant={lab.labTypeId && labTypeNameById[lab.labTypeId] ? 'info' : 'warning'}>
+                        {lab.labTypeId
+                          ? (labTypeNameById[lab.labTypeId] ?? 'Unknown Type')
+                          : 'Unassigned Type'}
+                      </Badge>
+                      <Badge variant={lab.mentorId && mentorById[lab.mentorId] ? 'success' : 'warning'}>
+                        {lab.mentorId && mentorById[lab.mentorId]
+                          ? `🧑‍🏫 ${mentorById[lab.mentorId].name}${mentorById[lab.mentorId].isFounder ? ' (Founder)' : ''}`
+                          : 'No mentor assigned'}
+                      </Badge>
+                      {resolveLabSchedule(lab).needsReview && (
+                        <Badge variant="warning">⚠️ Schedule needs review</Badge>
+                      )}
                       {pendingCount > 0 && (
                         <span className="rounded-full bg-seat-reserved px-2.5 py-0.5 text-xs font-bold text-lab-white shadow-sm">
                           {pendingCount} payment{pendingCount === 1 ? '' : 's'} to verify
@@ -780,6 +879,73 @@ export default function NotStartedLabsPage() {
                 error={editErrors.name}
               />
 
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="editLabTypeId" className="text-sm font-medium text-deep-blue">
+                  Lab Type <span className="text-seat-reserved">*</span>
+                </label>
+                <select
+                  id="editLabTypeId"
+                  value={editModal.labTypeId}
+                  onChange={(e) => {
+                    setEditModal({ ...editModal, labTypeId: e.target.value })
+                    setConfirmTypeChange(false)
+                    if (editErrors.labTypeId) {
+                      setEditErrors((prev) => ({ ...prev, labTypeId: '' }))
+                    }
+                  }}
+                  className="rounded-lab border border-gray-300 bg-lab-white px-4 py-2.5 text-deep-blue outline-none focus:border-deep-blue"
+                >
+                  <option value="">Select a Lab Type…</option>
+                  {labTypes.map((lt) => (
+                    <option key={lt.id} value={lt.id}>
+                      {lt.name}
+                    </option>
+                  ))}
+                </select>
+                {editErrors.labTypeId && (
+                  <p className="text-sm text-seat-reserved">{editErrors.labTypeId}</p>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="editMentorId" className="text-sm font-medium text-deep-blue">
+                  Mentor
+                </label>
+                <select
+                  id="editMentorId"
+                  value={editModal.mentorId}
+                  onChange={(e) => {
+                    setEditModal({ ...editModal, mentorId: e.target.value })
+                    if (editErrors.form) setEditErrors((prev) => ({ ...prev, form: '' }))
+                  }}
+                  className="rounded-lab border border-gray-300 bg-lab-white px-4 py-2.5 text-deep-blue outline-none focus:border-deep-blue"
+                >
+                  <option value="">No mentor assigned</option>
+                  {mentors
+                    .filter((m) => m.active || m.uid === editModal.mentorId)
+                    .map((m) => (
+                      <option
+                        key={m.uid}
+                        value={m.uid}
+                        disabled={!m.active && m.uid !== editModal.mentorId}
+                      >
+                        {m.name}
+                        {m.isFounder ? ' (Founder)' : ''}
+                        {!m.active ? ' (Deactivated)' : ''}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              {confirmTypeChange && (
+                <div className="rounded-lab border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                  <p className="font-bold">⚠️ Enrolled Students Notice</p>
+                  <p className="mt-1">
+                    This lab already has booked/enrolled students. Changing its Lab Type will immediately change which lab-session resources they can see. Click <strong>Confirm & Update</strong> to proceed.
+                  </p>
+                </div>
+              )}
+
               <Input
                 label="Time Duration"
                 name="duration"
@@ -806,16 +972,23 @@ export default function NotStartedLabsPage() {
                 error={editErrors.startDate}
               />
 
-              <Input
-                label="Class Schedule"
-                name="schedule"
-                value={editModal.schedule}
-                onChange={(e) => {
-                  setEditModal({ ...editModal, schedule: e.target.value })
-                  if (editErrors.schedule) setEditErrors((prev) => ({ ...prev, schedule: '' }))
+              <StructuredScheduleField
+                days={editModal.scheduleDays}
+                startTime={editModal.scheduleStartTime}
+                endTime={editModal.scheduleEndTime}
+                legacySchedule={editModal.legacySchedule}
+                needsReview={editModal.scheduleNeedsReview}
+                onChange={({ days, startTime, endTime }) => {
+                  setEditModal({
+                    ...editModal,
+                    scheduleDays: days,
+                    scheduleStartTime: startTime,
+                    scheduleEndTime: endTime,
+                  })
+                  if (editErrors.schedule) {
+                    setEditErrors((prev) => ({ ...prev, schedule: '' }))
+                  }
                 }}
-                placeholder="e.g. Tuesdays and Thursdays, 6:00 PM — 7:30 PM"
-                required
                 error={editErrors.schedule}
               />
 
@@ -852,7 +1025,7 @@ export default function NotStartedLabsPage() {
                   variant="primary"
                   loading={editBusy}
                 >
-                  Update
+                  {confirmTypeChange ? 'Confirm & Update' : 'Update'}
                 </Button>
               </div>
             </form>

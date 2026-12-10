@@ -15,6 +15,8 @@ interface SeatPickerProps {
   onSeatSelected: (deskNumber: number) => void
 }
 
+const SEAT_IMAGE_PAIR = ['/images/labseat1.jpg', '/images/labseat2.jpg'] as const
+
 const statusLabels: Record<SeatStatus, string> = {
   available: 'Available',
   confirmed: 'Reserved',
@@ -37,6 +39,11 @@ function DeskCard({
   isSelected: boolean
   onSelect: () => void
 }) {
+  const seatImage =
+    seat.seatNumber >= 1 && seat.seatNumber <= 6
+      ? SEAT_IMAGE_PAIR[(seat.seatNumber - 1) % 2]
+      : null
+
   return (
     <div className="relative">
       {/* Pulsing selection ring */}
@@ -52,11 +59,47 @@ function DeskCard({
         onClick={onSelect}
         disabled={seat.status !== 'available'}
         aria-label={`Desk ${seat.seatNumber} — ${statusLabels[seat.status]}`}
-        className={`relative flex w-full flex-col items-center gap-1 rounded-lab p-4 transition-transform ${statusClasses[seat.status]}`}
+        className={`relative flex w-full flex-col items-center overflow-hidden rounded-lab transition-transform ${statusClasses[seat.status]}`}
       >
-        <span className="text-3xl">🧑‍🎓</span>
-        <span className="font-bold">Desk {seat.seatNumber}</span>
-        <span className="text-xs opacity-90">{statusLabels[seat.status]}</span>
+        {seatImage ? (
+          <>
+            <div className="relative aspect-video w-full overflow-hidden">
+              <Image
+                src={seatImage}
+                alt={`Desk ${seat.seatNumber}`}
+                fill
+                sizes="(max-width: 640px) 45vw, 224px"
+                className="object-cover object-center"
+              />
+              {seat.status === 'confirmed' && (
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 bg-seat-reserved/40"
+                />
+              )}
+              {seat.status === 'pending' && (
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 bg-seat-unavailable/55"
+                />
+              )}
+            </div>
+            <div className="flex w-full flex-col items-center gap-0.5 px-4 py-3">
+              <span className="font-bold">Desk {seat.seatNumber}</span>
+              <span className="text-xs opacity-90">
+                {statusLabels[seat.status]}
+              </span>
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-col items-center gap-1 p-4">
+            <span className="text-3xl">🧑‍🎓</span>
+            <span className="font-bold">Desk {seat.seatNumber}</span>
+            <span className="text-xs opacity-90">
+              {statusLabels[seat.status]}
+            </span>
+          </div>
+        )}
       </button>
     </div>
   )

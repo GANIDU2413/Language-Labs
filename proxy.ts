@@ -5,7 +5,7 @@ import { NextResponse, type NextRequest } from 'next/server'
  * hooks/useAuth.ts). The cookie is a routing hint, not proof of identity —
  * data access is enforced by Firestore security rules.
  *
- * Cookie values: 'admin' | 'student' | 'student:confirmed'
+ * Cookie values: 'admin' | 'mentor' | 'student' | 'student:confirmed'
  */
 
 const STUDENT_PATHS = [
@@ -22,6 +22,7 @@ export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
 
   const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/')
+  const isMentorRoute = pathname === '/mentor' || pathname.startsWith('/mentor/')
   const isStudentRoute = STUDENT_PATHS.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`)
   )
@@ -30,7 +31,19 @@ export function proxy(request: NextRequest) {
     if (!role) {
       return NextResponse.redirect(new URL('/admin-login', request.url))
     }
+    if (role === 'mentor') {
+      return NextResponse.redirect(new URL('/mentor', request.url))
+    }
     if (role !== 'admin') {
+      return NextResponse.redirect(new URL('/dashboard', request.url))
+    }
+  }
+
+  if (isMentorRoute) {
+    if (!role) {
+      return NextResponse.redirect(new URL('/login', request.url))
+    }
+    if (role !== 'mentor' && role !== 'admin') {
       return NextResponse.redirect(new URL('/dashboard', request.url))
     }
   }
@@ -41,6 +54,9 @@ export function proxy(request: NextRequest) {
     }
     if (role === 'admin') {
       return NextResponse.redirect(new URL('/admin', request.url))
+    }
+    if (role === 'mentor') {
+      return NextResponse.redirect(new URL('/mentor', request.url))
     }
     if (role !== 'student:confirmed') {
       // Logged in but payment not confirmed yet — login page shows the notice
@@ -55,6 +71,8 @@ export const config = {
   matcher: [
     '/admin/:path*',
     '/admin',
+    '/mentor/:path*',
+    '/mentor',
     '/dashboard/:path*',
     '/dashboard',
     '/profile/:path*',

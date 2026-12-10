@@ -48,10 +48,10 @@ export default function AdminLoginPage() {
       const snap = await getDoc(doc(db, 'users', cred.user.uid))
       const profile = snap.exists() ? (snap.data() as User) : null
 
-      if (profile?.role !== 'admin') {
+      if (profile?.role !== 'admin' || profile?.disabled) {
         await signOut(auth)
-        setServerError('Access denied. Not an admin account.')
-        toast.error('Access denied. Not an admin account.')
+        setServerError('Not authorized.')
+        toast.error('Not authorized.')
         return
       }
 

@@ -1,16 +1,11 @@
 import { NextResponse } from 'next/server'
+import { Timestamp } from 'firebase-admin/firestore'
 import {
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  query,
-  Timestamp,
-  where,
-} from 'firebase/firestore'
-import { db } from '@/lib/firebase'
-import { deleteFirebaseAuthUser } from '@/lib/firebase-admin'
-import type { Booking, User } from '@/types'
+  deleteFirebaseAuthUser,
+  getAdminFirestore,
+  serverErrorResponse,
+} from '@/lib/firebase-admin'
+import type { User } from '@/types'
 
 const RETENTION_DAYS = 7
 
@@ -21,13 +16,15 @@ const RETENTION_DAYS = 7
  */
 export async function POST() {
   try {
+    const db = getAdminFirestore()
     const cutoff = Timestamp.fromDate(
       new Date(Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000)
     )
 
-    const pendingSnap = await getDocs(
-      query(collection(db, 'users'), where('status', '==', 'pending'))
-    )
+    const pendingSnap = await db
+      .collection('users')
+      .where('status', '==', 'pending')
+      .get()
     const stale = pendingSnap.docs
       .map((d) => ({ id: d.id, ...d.data() }) as User & { id: string })
       .filter((u) => u.createdAt.toMillis() <= cutoff.toMillis())
@@ -37,14 +34,15 @@ export async function POST() {
 
     for (const user of stale) {
       await deleteFirebaseAuthUser(user.id).catch(() => {})
-      const bookingsSnap = await getDocs(
-        query(collection(db, 'bookings'), where('studentId', '==', user.id))
-      )
+      const bookingsSnap = await db
+        .collection('bookings')
+        .where('studentId', '==', user.id)
+        .get()
       for (const booking of bookingsSnap.docs) {
-        await deleteDoc(doc(db, 'bookings', booking.id))
+        await booking.ref.delete()
         deletedBookings++
       }
-      await deleteDoc(doc(db, 'users', user.id))
+      await db.collection('users').doc(user.id).delete()
       deletedUsers++
     }
 
@@ -54,10 +52,6 @@ export async function POST() {
       deletedBookings,
     })
   } catch (err) {
-    console.error('cleanup-pending-students failed:', err)
-    return NextResponse.json(
-      { error: 'Cleanup failed' },
-      { status: 500 }
-    )
+    return serverErrorResponse(err)
   }
 }

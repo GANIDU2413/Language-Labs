@@ -8,8 +8,11 @@ import { db } from '@/lib/firebase'
 import { getCollection, queryCollection } from '@/lib/firestore'
 import Card from '@/components/ui/Card'
 import type {
+  Book,
   InClassTest,
   Lab,
+  LabType,
+  Mentor,
   Resource,
   Suggestion,
   User,
@@ -18,9 +21,13 @@ import type {
 
 interface DashboardCounts {
   students: number
+  mentors: number
+  labTypes: number
   upcomingLabs: number
   ongoingLabs: number
   resources: number
+  pendingResources: number
+  books: number
   inClassTests: number
   waitingList: number
   suggestions: number
@@ -30,6 +37,7 @@ export default function AdminDashboardPage() {
   const [counts, setCounts] = useState<DashboardCounts | null>(null)
   const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0)
   const [unreviewedCount, setUnreviewedCount] = useState(0)
+  const [pendingLeaveCount, setPendingLeaveCount] = useState(0)
 
   // Live query for pending payments
   useEffect(() => {
@@ -55,21 +63,42 @@ export default function AdminDashboardPage() {
     return unsubscribe
   }, [])
 
+  // Live query for pending leave requests
+  useEffect(() => {
+    const q = query(
+      collection(db, 'leaveRequests'),
+      where('status', '==', 'pending')
+    )
+    const unsubscribe = onSnapshot(q, (snap) => {
+      setPendingLeaveCount(snap.size)
+    })
+    return unsubscribe
+  }, [])
+
   useEffect(() => {
     Promise.all([
       queryCollection<User>('users', 'role', '==', 'student'),
+      getCollection<Mentor>('mentors'),
+      getCollection<LabType>('labTypes'),
       getCollection<Lab>('labs'),
       getCollection<Resource>('resources'),
+      getCollection<Book>('books'),
       getCollection<InClassTest>('inClassTests'),
       getCollection<WaitingListEntry>('waitingList'),
       getCollection<Suggestion>('suggestions'),
     ])
-      .then(([students, labs, resources, inClassTests, waiting, suggestions]) =>
+      .then(([students, mentors, labTypes, labs, resources, books, inClassTests, waiting, suggestions]) =>
         setCounts({
           students: students.length,
+          mentors: mentors.filter((m) => m.active !== false).length,
+          labTypes: labTypes.length,
           upcomingLabs: labs.filter((l) => l.status === 'notStarted').length,
           ongoingLabs: labs.filter((l) => l.status === 'ongoing').length,
           resources: resources.length,
+          pendingResources: resources.filter(
+            (r) => r.approvalStatus === 'pending'
+          ).length,
+          books: books.length,
           inClassTests: inClassTests.length,
           waitingList: waiting.length,
           suggestions: suggestions.length,
@@ -78,9 +107,13 @@ export default function AdminDashboardPage() {
       .catch(() =>
         setCounts({
           students: 0,
+          mentors: 0,
+          labTypes: 0,
           upcomingLabs: 0,
           ongoingLabs: 0,
           resources: 0,
+          pendingResources: 0,
+          books: 0,
           inClassTests: 0,
           waitingList: 0,
           suggestions: 0,
@@ -94,6 +127,18 @@ export default function AdminDashboardPage() {
       icon: '👥',
       label: 'Student Details',
       status: `${counts.students} registered student${counts.students === 1 ? '' : 's'}`,
+    },
+    {
+      href: '/admin/mentors',
+      icon: '🧑‍🏫',
+      label: 'Mentors',
+      status: `${counts.mentors} active mentor${counts.mentors === 1 ? '' : 's'}`,
+    },
+    {
+      href: '/admin/lab-types',
+      icon: '🏷️',
+      label: 'Lab Types',
+      status: `${counts.labTypes} lab type${counts.labTypes === 1 ? '' : 's'} configured`,
     },
     {
       href: '/admin/labs/new',
@@ -125,10 +170,38 @@ export default function AdminDashboardPage() {
       status: 'Mark session attendance',
     },
     {
+      href: '/admin/mentor-attendance',
+      icon: '🕒',
+      label: 'Mentor Attendance',
+      status: 'Check-ins, totals & corrections',
+    },
+    {
+      href: '/admin/leave',
+      icon: '🗓️',
+      label: 'Leave Requests',
+      status:
+        pendingLeaveCount > 0
+          ? `${pendingLeaveCount} pending request${pendingLeaveCount === 1 ? '' : 's'}`
+          : 'No pending requests',
+      highlight: pendingLeaveCount > 0,
+      badge: pendingLeaveCount > 0 ? pendingLeaveCount : undefined,
+    },
+    {
       href: '/admin/resources',
       icon: '📁',
       label: 'Upload Resources',
-      status: `${counts.resources} resource${counts.resources === 1 ? '' : 's'} uploaded`,
+      status:
+        counts.pendingResources > 0
+          ? `${counts.pendingResources} pending approval`
+          : `${counts.resources} resource${counts.resources === 1 ? '' : 's'} uploaded`,
+      highlight: counts.pendingResources > 0,
+      badge: counts.pendingResources > 0 ? counts.pendingResources : undefined,
+    },
+    {
+      href: '/admin/bookstore',
+      icon: '📚',
+      label: 'Bookstore',
+      status: `${counts.books} book${counts.books === 1 ? '' : 's'} uploaded`,
     },
     {
       href: '/admin/test-materials',
@@ -158,6 +231,18 @@ export default function AdminDashboardPage() {
       icon: '⏳',
       label: 'Waiting List',
       status: `${counts.waitingList} on waiting list`,
+    },
+    {
+      href: '/mentor',
+      icon: '🎓',
+      label: 'Mentor Portal',
+      status: 'Check-in, Zoom links & sessions',
+    },
+    {
+      href: '/admin/feedback',
+      icon: '⭐',
+      label: 'Mentor Feedback',
+      status: 'Ratings, reviews & moderation',
     },
     {
       href: '/admin/suggestions',

@@ -4,7 +4,9 @@ import { Timestamp } from 'firebase/firestore';
 // Shared enums / unions
 // ---------------------------------------------------------------------------
 
-export type UserRole = 'student' | 'admin';
+export type UserRole = 'student' | 'mentor' | 'admin';
+
+export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 /** 'pending' until OTP verified; 'active' after; 'enrolled' once payment is confirmed */
 export type AccountStatus = 'pending' | 'active' | 'enrolled';
@@ -50,6 +52,10 @@ export interface User {
   dashboardUnlocked: boolean;
   /** Used to hard-delete non-enrolled students 7 days after their test */
   testTakenAt?: Timestamp;
+  /** Selected English Test Type before starting the placement test (locked on start) */
+  englishTestTypeId?: string;
+  /** Timestamp when the student started the placement test (locks englishTestTypeId) */
+  testStartedAt?: Timestamp;
   /** True once the completion certificate email has been sent */
   certificateEmailSent?: boolean;
   /** When true, student's access to the platform is temporarily blocked */
@@ -102,6 +108,44 @@ export interface MentorProfile {
   qualifications: string[];
   teachingStyle: string;
   whyCreated: string;
+  /** WhatsApp number for Founder acting as mentor */
+  whatsappNumber?: string;
+  /** Experience summary for Founder acting as mentor */
+  experience?: string;
+}
+
+// ---------------------------------------------------------------------------
+// mentors — mentor accounts created by the Founder (doc id: uid)
+// ---------------------------------------------------------------------------
+
+export interface Mentor {
+  id: string;
+  uid: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  experience: string;
+  photoUrl?: string;
+  active: boolean;
+  createdAt: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+/** Unified mentor representation returned by the Mentor Directory for both mentors and Founder */
+export interface UnifiedMentor {
+  uid: string;
+  role: 'admin' | 'mentor';
+  name: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  whatsappNumber?: string;
+  experience?: string;
+  photoUrl?: string;
+  active: boolean;
+  isFounder: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -117,13 +161,33 @@ export interface Seat {
   bookingId?: string;
 }
 
-export interface Lab {
+export interface LabType {
   id: string;
   name: string;
   description?: string;
+  createdAt: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface Lab {
+  id: string;
+  name: string;
+  /** Assigned Lab Type document ID; optional for legacy labs until admin assigns one */
+  labTypeId?: string;
+  description?: string;
   startDate: Timestamp;
+  /** Assigned mentor UID (mentor or Founder/admin); optional for legacy labs */
+  mentorId?: string;
   /** e.g. "Tuesdays and Thursdays, 6:00 PM — 7:30 PM" */
   schedule: string;
+  /** Structured weekdays (0=Sun..6=Sat) in Asia/Colombo */
+  scheduleDays?: Weekday[];
+  /** Structured start time in 24h HH:mm (Asia/Colombo) */
+  scheduleStartTime?: string;
+  /** Structured end time in 24h HH:mm (Asia/Colombo) */
+  scheduleEndTime?: string;
+  /** Lab timezone (defaults to Asia/Colombo) */
+  scheduleTimezone?: 'Asia/Colombo';
   /** Display text, e.g. "8 Weeks — Twice a Week — 16 Sessions" */
   duration?: string;
   /** Total sessions in the lab (Day 1–16) */
@@ -192,6 +256,9 @@ export interface ReadingQuestion {
   id: string;
   paragraph: string;
   questions: MCQuestion[];
+  /** When true (or when both applyToAllLabTypes & labTypeIds are unset), applies to all types */
+  applyToAllLabTypes?: boolean;
+  labTypeIds?: string[];
 }
 
 /** Vocabulary: sentence with a blank + 4 word options */
@@ -203,6 +270,9 @@ export interface VocabularyQuestion {
   correctAnswer: string;
   /** 4 words; as stored by the admin the first one is correct — shuffle before display */
   options: string[];
+  /** When true (or when both applyToAllLabTypes & labTypeIds are unset), applies to all types */
+  applyToAllLabTypes?: boolean;
+  labTypeIds?: string[];
 }
 
 /** Listening: image + audio clip + 4 options */
@@ -249,6 +319,8 @@ export interface TestQuestions {
 export interface TestResult {
   id: string;
   studentId: string;
+  /** English Test Type chosen by the student for this test */
+  englishTestTypeId?: string;
   /** Section scores as percentages (0–100) */
   readingScore: number;
   vocabularyScore: number;
@@ -267,6 +339,8 @@ export interface TestResult {
 // ---------------------------------------------------------------------------
 // resources — free or week-locked learning materials
 // ---------------------------------------------------------------------------
+
+export type ResourceApprovalStatus = 'pending' | 'approved' | 'rejected';
 
 export interface Resource {
   id: string;
@@ -287,9 +361,216 @@ export interface Resource {
   isFree: boolean;
   /** Required when not free — week number that unlocks it */
   unlockWeek?: number;
-  /** Required when not free — which lab this belongs to */
+  /** Required when not free — applies to all lab types (including future ones) */
+  applyToAllLabTypes?: boolean;
+  /** Required when not free and applyToAllLabTypes is false — matching LabType IDs */
+  labTypeIds?: string[];
+  /** When non-empty, resource is restricted strictly to students/mentors in these lab IDs */
+  scopedLabIds?: string[];
+  /** Approval workflow for mentor uploads ('pending' | 'approved' | 'rejected'); legacy/admin defaults to 'approved' */
+  approvalStatus?: ResourceApprovalStatus;
+  /** Required reason when Founder rejects a mentor upload */
+  rejectionReason?: string;
+  /** UID of the admin/mentor who uploaded the resource */
+  uploadedBy?: string;
+  /** Display name of the uploader */
+  uploadedByName?: string;
+  uploadedByRole?: 'admin' | 'mentor';
+  /** Admin UID who approved or rejected */
+  reviewedBy?: string;
+  reviewedAt?: Timestamp;
+  /** Legacy optional field */
   labId?: string;
   createdAt: Timestamp;
+}
+
+// ---------------------------------------------------------------------------
+// certificates — issued completion certificate snapshots
+// ---------------------------------------------------------------------------
+
+export interface Certificate {
+  id: string;
+  studentId: string;
+  labId: string;
+  labName: string;
+  /** Snapshot of the booked lab's type name when issued; omitted if lab had no type */
+  labTypeName?: string;
+  issuedAt: Timestamp;
+}
+
+// ---------------------------------------------------------------------------
+// mentorContactLogs — 24h rate limit per student per mentor
+// ---------------------------------------------------------------------------
+
+export interface MentorContactLog {
+  id: string;
+  studentId: string;
+  mentorId: string;
+  labId: string;
+  lastSentAt: Timestamp;
+}
+
+// ---------------------------------------------------------------------------
+// mentorAttendance — mentor session check-ins / check-outs
+// ---------------------------------------------------------------------------
+
+export type MentorAttendanceRecordStatus = 'on_time' | 'late' | 'absent';
+
+export type MentorSessionEffectiveStatus =
+  | 'upcoming'
+  | 'open'
+  | 'on_time'
+  | 'late'
+  | 'absent'
+  | 'on_leave'
+  | 'substituted'
+  | 'not_held';
+
+export interface MentorAttendanceRecord {
+  id: string;
+  labId: string;
+  labName: string;
+  mentorId: string;
+  sessionNumber: number;
+  weekNumber: number;
+  /** YYYY-MM-DD in Asia/Colombo */
+  sessionDate: string;
+  scheduledStartAt: Timestamp;
+  scheduledEndAt: Timestamp;
+  checkInAt?: Timestamp;
+  checkOutAt?: Timestamp;
+  status: MentorAttendanceRecordStatus;
+  lateMinutes?: number;
+  isSubstitute?: boolean;
+  /** Optional manual correction metadata (Phase E) */
+  correctedByAdmin?: boolean;
+  correctionReason?: string;
+  createdAt: Timestamp;
+}
+
+// ---------------------------------------------------------------------------
+// sessionZoomLinks — Zoom links per lab session date
+// ---------------------------------------------------------------------------
+
+export interface SessionZoomLink {
+  id: string;
+  labId: string;
+  sessionNumber?: number;
+  /** YYYY-MM-DD in Asia/Colombo */
+  sessionDate: string;
+  zoomUrl: string;
+  note?: string;
+  updatedBy: string;
+  updatedByName: string;
+  version: number;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+// ---------------------------------------------------------------------------
+// leaveSessionOverrides — per-session substitute / not-held overrides (Phase E)
+// ---------------------------------------------------------------------------
+
+export interface LeaveSessionOverride {
+  id: string;
+  leaveRequestId: string;
+  labId: string;
+  sessionDate: string;
+  sessionNumber?: number;
+  originalMentorId: string;
+  resolution: 'substituted' | 'not_held';
+  substituteMentorId?: string;
+  createdAt: Timestamp;
+}
+
+// ---------------------------------------------------------------------------
+// leaveRequests — HRM leave requests from mentors and Founder (Phase E)
+// ---------------------------------------------------------------------------
+
+export type LeaveType = 'sick' | 'casual' | 'personal' | 'emergency' | 'other';
+export type LeaveStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+
+export interface LeaveAffectedSessionSummary {
+  labId: string;
+  labName: string;
+  sessionNumber: number;
+  sessionDate: string;
+  startTimeLabel: string;
+  resolution?: 'substituted' | 'not_held';
+  substituteMentorId?: string;
+  substituteMentorName?: string;
+}
+
+export interface LeaveRequest {
+  id: string;
+  mentorId: string;
+  mentorName: string;
+  isFounderLeave?: boolean;
+  startDate: string;
+  endDate: string;
+  leaveType: LeaveType;
+  reason: string;
+  status: LeaveStatus;
+  affectedSessions: LeaveAffectedSessionSummary[];
+  rejectionReason?: string;
+  reviewedBy?: string;
+  reviewedByName?: string;
+  reviewedAt?: Timestamp;
+  cancelledAt?: Timestamp;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+// ---------------------------------------------------------------------------
+// mentorAttendanceAudits — manual correction audit trail (Phase E)
+// ---------------------------------------------------------------------------
+
+export interface MentorAttendanceAuditSnapshot {
+  status: MentorSessionEffectiveStatus;
+  lateMinutes: number;
+  checkInAtMillis: number | null;
+  checkOutAtMillis: number | null;
+}
+
+export interface MentorAttendanceAudit {
+  id: string;
+  attendanceDocId: string;
+  labId: string;
+  labName: string;
+  sessionDate: string;
+  sessionNumber: number;
+  mentorId: string;
+  mentorName: string;
+  previousValue: MentorAttendanceAuditSnapshot;
+  newValue: MentorAttendanceAuditSnapshot;
+  reason: string;
+  changedBy: string;
+  changedByName: string;
+  changedAt: Timestamp;
+}
+
+// ---------------------------------------------------------------------------
+// mentorFeedback — student feedback per lab mentor (Phase F)
+// ---------------------------------------------------------------------------
+
+export interface MentorFeedback {
+  /** Deterministic ID: `${labId}_${studentId}_${mentorId}` */
+  id: string;
+  labId: string;
+  labName: string;
+  studentId: string;
+  studentName: string;
+  mentorId: string;
+  mentorName: string;
+  /** 1–5 integer */
+  rating: number;
+  comment: string;
+  hiddenByAdmin?: boolean;
+  hiddenReason?: string;
+  hiddenBy?: string;
+  hiddenAt?: Timestamp;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
 }
 
 // ---------------------------------------------------------------------------
@@ -371,5 +652,34 @@ export interface Suggestion {
   suggestion: string;
   category?: string;
   createdAt: Timestamp;
+}
+
+// ---------------------------------------------------------------------------
+// books — Bookstore catalog & PDF reader metadata
+// ---------------------------------------------------------------------------
+
+export interface Book {
+  id: string;
+  title: string;
+  description: string;
+  coverUrl: string;
+  coverPath: string;
+  pdfUrl: string;
+  pdfPath: string;
+  published: boolean;
+  displayOrder: number;
+  uploadedBy: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+/** Public-safe book projection (never exposes raw Storage paths or PDF URL) */
+export interface PublicBook {
+  id: string;
+  title: string;
+  description: string;
+  coverUrl: string;
+  displayOrder: number;
+  createdAtMillis: number;
 }
 

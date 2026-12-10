@@ -2,15 +2,23 @@
 
 import { Suspense, useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
+import { apiFetch } from '@/lib/apiClient'
 import { deleteDocument, getCollection, queryCollection, updateDocument } from '@/lib/firestore'
+import {
+  formatScheduleDisplay,
+  isValid24HourTime,
+  resolveLabSchedule,
+  timeToMinutes,
+} from '@/lib/schedule'
 import { formatDate } from '@/lib/utils'
+import StructuredScheduleField from '@/components/admin/StructuredScheduleField'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import Card from '@/components/ui/Card'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
 import { CardGridSkeleton } from '@/components/ui/Skeleton'
 import { toast } from '@/hooks/useToast'
-import type { Booking, Lab, LabStatus } from '@/types'
+import type { Booking, Lab, LabStatus, LabType, UnifiedMentor, Weekday } from '@/types'
 
 const tabs: { value: LabStatus; label: string }[] = [
   { value: 'notStarted', label: 'Not Started' },
@@ -28,19 +36,130 @@ function LabsContent() {
     tabs.some((t) => t.value === tabParam) ? (tabParam as LabStatus) : 'notStarted'
   )
   const [labs, setLabs] = useState<Lab[] | null>(null)
+  const [labTypes, setLabTypes] = useState<LabType[]>([])
+  const [mentors, setMentors] = useState<UnifiedMentor[]>([])
+  const [editingTypeLab, setEditingTypeLab] = useState<Lab | null>(null)
+  const [selectedTypeId, setSelectedTypeId] = useState('')
+  const [selectedMentorId, setSelectedMentorId] = useState('')
+  const [scheduleDays, setScheduleDays] = useState<Weekday[]>([])
+  const [scheduleStartTime, setScheduleStartTime] = useState('')
+  const [scheduleEndTime, setScheduleEndTime] = useState('')
+  const [scheduleNeedsReview, setScheduleNeedsReview] = useState(false)
+  const [confirmTypeChange, setConfirmTypeChange] = useState(false)
+  const [typeEditBusy, setTypeEditBusy] = useState(false)
+  const [typeEditError, setTypeEditError] = useState('')
   const [deleting, setDeleting] = useState<Lab | null>(null)
   const [deleteError, setDeleteError] = useState('')
   const [deleteBusy, setDeleteBusy] = useState(false)
 
   useEffect(() => {
-    getCollection<Lab>('labs')
-      .then((all) =>
+    Promise.all([
+      getCollection<Lab>('labs'),
+      getCollection<LabType>('labTypes'),
+      apiFetch<{ directory: UnifiedMentor[] }>('/api/admin/mentors').catch(() => ({
+        directory: [] as UnifiedMentor[],
+      })),
+    ])
+      .then(([allLabs, allTypes, mentorData]) => {
         setLabs(
-          all.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis())
+          allLabs.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis())
         )
-      )
+        setLabTypes(allTypes.sort((a, b) => a.name.localeCompare(b.name)))
+        setMentors(mentorData.directory ?? [])
+      })
       .catch(() => setLabs([]))
   }, [])
+
+  const labTypeNameById = Object.fromEntries(labTypes.map((t) => [t.id, t.name]))
+  const mentorById = Object.fromEntries(mentors.map((m) => [m.uid, m]))
+
+  function openEditLabType(lab: Lab) {
+    const resolved = resolveLabSchedule(lab)
+    setEditingTypeLab(lab)
+    setSelectedTypeId(lab.labTypeId ?? '')
+    setSelectedMentorId(lab.mentorId ?? '')
+    setScheduleDays(resolved.schedule?.daysOfWeek ?? [])
+    setScheduleStartTime(resolved.schedule?.startTime ?? '')
+    setScheduleEndTime(resolved.schedule?.endTime ?? '')
+    setScheduleNeedsReview(resolved.needsReview)
+    setConfirmTypeChange(false)
+    setTypeEditError('')
+  }
+
+  async function saveLabTypeEdit() {
+    if (!editingTypeLab) return
+    if (!selectedTypeId) {
+      setTypeEditError('Please select a Lab Type.')
+      return
+    }
+    if (scheduleDays.length === 0) {
+      setTypeEditError('Please select at least one session weekday.')
+      return
+    }
+    if (!isValid24HourTime(scheduleStartTime) || !isValid24HourTime(scheduleEndTime)) {
+      setTypeEditError('Please enter valid start and end times.')
+      return
+    }
+    if (timeToMinutes(scheduleStartTime) >= timeToMinutes(scheduleEndTime)) {
+      setTypeEditError('End time must be after start time.')
+      return
+    }
+    const students = enrolledCount(editingTypeLab)
+    if (
+      students > 0 &&
+      selectedTypeId !== (editingTypeLab.labTypeId ?? '') &&
+      !confirmTypeChange
+    ) {
+      setConfirmTypeChange(true)
+      return
+    }
+
+    setTypeEditBusy(true)
+    setTypeEditError('')
+    try {
+      await apiFetch(`/api/admin/labs/${editingTypeLab.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          labTypeId: selectedTypeId,
+          mentorId: selectedMentorId ? selectedMentorId : null,
+          scheduleDays,
+          scheduleStartTime,
+          scheduleEndTime,
+        }),
+      })
+      const nextSchedule = formatScheduleDisplay({
+        daysOfWeek: scheduleDays,
+        startTime: scheduleStartTime,
+        endTime: scheduleEndTime,
+      })
+      setLabs((current) =>
+        current?.map((l) =>
+          l.id === editingTypeLab.id
+            ? {
+                ...l,
+                labTypeId: selectedTypeId,
+                mentorId: selectedMentorId || undefined,
+                schedule: nextSchedule,
+                scheduleDays,
+                scheduleStartTime,
+                scheduleEndTime,
+                scheduleTimezone: 'Asia/Colombo',
+              }
+            : l
+        ) ?? null
+      )
+      toast.success(`Updated settings for ${editingTypeLab.name}.`)
+      setEditingTypeLab(null)
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not update lab. Please try again.'
+      setTypeEditError(msg)
+    } finally {
+      setTypeEditBusy(false)
+    }
+  }
 
   async function confirmDelete() {
     if (!deleting) return
@@ -161,14 +280,27 @@ function LabsContent() {
         <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
           {visible.map((lab) => {
             const students = enrolledCount(lab)
-            const canEdit = lab.status === 'notStarted' && students === 0
             const canDelete = lab.status === 'completed'
+            const typeName = lab.labTypeId ? labTypeNameById[lab.labTypeId] : null
             return (
               <Card key={lab.id}>
                 <div className="flex items-start justify-between gap-3">
-                  <h2 className="text-lg font-bold text-deep-blue">
-                    {lab.name}
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-bold text-deep-blue">
+                      {lab.name}
+                    </h2>
+                    <Badge variant={typeName ? 'info' : 'warning'}>
+                      {typeName ?? 'Unassigned Type'}
+                    </Badge>
+                    <Badge variant={lab.mentorId && mentorById[lab.mentorId] ? 'success' : 'warning'}>
+                      {lab.mentorId && mentorById[lab.mentorId]
+                        ? `🧑‍🏫 ${mentorById[lab.mentorId].name}${mentorById[lab.mentorId].isFounder ? ' (Founder)' : ''}`
+                        : 'No mentor assigned'}
+                    </Badge>
+                    {resolveLabSchedule(lab).needsReview && (
+                      <Badge variant="warning">⚠️ Schedule needs review</Badge>
+                    )}
+                  </div>
                   <Badge
                     variant={
                       lab.status === 'ongoing'
@@ -211,16 +343,13 @@ function LabsContent() {
                       🎓 Complete Lab
                     </Button>
                   )}
-                  {canEdit && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled
-                      title="Lab editing is coming soon"
-                    >
-                      Edit
-                    </Button>
-                  )}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => openEditLabType(lab)}
+                  >
+                    🏷️ {resolveLabSchedule(lab).needsReview ? 'Fix Schedule & Settings' : 'Edit Type, Mentor & Schedule'}
+                  </Button>
                   {canDelete && (
                     <Button
                       variant="danger"
@@ -237,6 +366,120 @@ function LabsContent() {
               </Card>
             )
           })}
+        </div>
+      )}
+
+      {/* Edit Lab Type & Schedule dialog */}
+      {editingTypeLab && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-deep-blue/60 px-4">
+          <Card className="w-full max-w-lg max-h-[90vh] overflow-y-auto text-left">
+            <h3 className="text-lg font-bold text-deep-blue">
+              🏷️ Update Lab Type & Schedule — {editingTypeLab.name}
+            </h3>
+            <p className="mt-1 text-xs text-gray-500">
+              Select the Lab Type and structured schedule for this lab batch.
+            </p>
+
+            <div className="mt-4 flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="labTypeSelect" className="text-sm font-medium text-deep-blue">
+                  Lab Type <span className="text-seat-reserved">*</span>
+                </label>
+                <select
+                  id="labTypeSelect"
+                  value={selectedTypeId}
+                  onChange={(e) => {
+                    setSelectedTypeId(e.target.value)
+                    setConfirmTypeChange(false)
+                    setTypeEditError('')
+                  }}
+                  className="rounded-lab border border-gray-300 bg-lab-white px-4 py-2.5 text-deep-blue outline-none focus:border-deep-blue"
+                >
+                  <option value="">Select a Lab Type…</option>
+                  {labTypes.map((lt) => (
+                    <option key={lt.id} value={lt.id}>
+                      {lt.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="labMentorSelect" className="text-sm font-medium text-deep-blue">
+                  Mentor
+                </label>
+                <select
+                  id="labMentorSelect"
+                  value={selectedMentorId}
+                  onChange={(e) => {
+                    setSelectedMentorId(e.target.value)
+                    setTypeEditError('')
+                  }}
+                  className="rounded-lab border border-gray-300 bg-lab-white px-4 py-2.5 text-deep-blue outline-none focus:border-deep-blue"
+                >
+                  <option value="">No mentor assigned</option>
+                  {mentors
+                    .filter((m) => m.active || m.uid === selectedMentorId)
+                    .map((m) => (
+                      <option
+                        key={m.uid}
+                        value={m.uid}
+                        disabled={!m.active && m.uid !== selectedMentorId}
+                      >
+                        {m.name}
+                        {m.isFounder ? ' (Founder)' : ''}
+                        {!m.active ? ' (Deactivated)' : ''}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <StructuredScheduleField
+                days={scheduleDays}
+                startTime={scheduleStartTime}
+                endTime={scheduleEndTime}
+                legacySchedule={editingTypeLab.schedule}
+                needsReview={scheduleNeedsReview}
+                onChange={({ days, startTime, endTime }) => {
+                  setScheduleDays(days)
+                  setScheduleStartTime(startTime)
+                  setScheduleEndTime(endTime)
+                  setTypeEditError('')
+                }}
+              />
+            </div>
+
+            {confirmTypeChange && (
+              <div className="mt-4 rounded-lab border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                <p className="font-bold">⚠️ Enrolled Students Warning</p>
+                <p className="mt-1">
+                  This lab has {enrolledCount(editingTypeLab)} enrolled student(s). Changing the Lab Type will change which lab-session resources are visible to them. Click <strong>Confirm Change</strong> to proceed.
+                </p>
+              </div>
+            )}
+
+            {typeEditError && (
+              <p className="mt-3 rounded-lab bg-red-50 px-4 py-3 text-sm text-seat-reserved">
+                {typeEditError}
+              </p>
+            )}
+
+            <div className="mt-5 flex justify-end gap-3">
+              <Button
+                variant="ghost"
+                onClick={() => setEditingTypeLab(null)}
+                disabled={typeEditBusy}
+              >
+                Cancel
+              </Button>
+              <Button
+                loading={typeEditBusy}
+                onClick={saveLabTypeEdit}
+              >
+                {confirmTypeChange ? 'Confirm Change' : 'Save Lab Type'}
+              </Button>
+            </div>
+          </Card>
         </div>
       )}
 

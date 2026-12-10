@@ -7,6 +7,7 @@ import {
   queryCollection,
   updateDocument,
 } from '@/lib/firestore'
+import { emailHeaderHtml } from '@/lib/emailHeader'
 import { deleteFile } from '@/lib/storage'
 import { formatDate } from '@/lib/utils'
 import Button from '@/components/ui/Button'
@@ -43,9 +44,7 @@ function resultsEmailHtml(
   return `
 <div style="font-family:Arial,Helvetica,sans-serif;background:#E6F1FB;padding:24px;">
   <div style="max-width:520px;margin:0 auto;background:#FFFFFF;border-radius:12px;overflow:hidden;">
-    <div style="background:#0A1628;padding:24px;text-align:center;">
-      <span style="font-size:20px;font-weight:bold;color:#FFFFFF;">🧪 Language <span style="color:#1E90FF;">Labs</span></span>
-    </div>
+    ${emailHeaderHtml()}
     <div style="padding:28px;color:#0A1628;font-size:15px;line-height:1.6;">
       <p>Hi ${name},</p>
       <p>🎉 Your speaking test has been reviewed — here is your complete lab report:</p>

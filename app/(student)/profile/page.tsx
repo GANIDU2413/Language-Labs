@@ -20,7 +20,7 @@ import Card from '@/components/ui/Card'
 import Input from '@/components/ui/Input'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
 import { toast } from '@/hooks/useToast'
-import type { Booking, Lab, User } from '@/types'
+import type { Booking, Lab, LabType, User } from '@/types'
 
 // ---------------------------------------------------------------------------
 // Schemas
@@ -57,6 +57,7 @@ type PasswordForm = z.infer<typeof passwordSchema>
 export default function StudentProfilePage() {
   const { user, firebaseUser } = useAuth()
   const [lab, setLab] = useState<Lab | null>(null)
+  const [labTypeName, setLabTypeName] = useState<string | null>(null)
   const [booking, setBooking] = useState<Booking | null>(null)
   const [profileMessage, setProfileMessage] = useState<{
     ok: boolean
@@ -104,8 +105,14 @@ export default function StudentProfilePage() {
     Promise.all([
       getDocument<Lab>('labs', enrolledLabId),
       queryCollection<Booking>('bookings', 'studentId', '==', firebaseUser.uid),
-    ]).then(([labDoc, bookings]) => {
+    ]).then(async ([labDoc, bookings]) => {
       setLab(labDoc)
+      if (labDoc?.labTypeId) {
+        const typeDoc = await getDocument<LabType>('labTypes', labDoc.labTypeId).catch(() => null)
+        setLabTypeName(typeDoc?.name ?? null)
+      } else {
+        setLabTypeName(null)
+      }
       setBooking(
         bookings.find(
           (b) =>
@@ -398,6 +405,14 @@ export default function StudentProfilePage() {
                   <dt className="text-gray-500">Lab</dt>
                   <dd className="font-semibold text-deep-blue">{lab.name}</dd>
                 </div>
+                {labTypeName && (
+                  <div className="flex justify-between border-b border-blue-light pb-2">
+                    <dt className="text-gray-500">Lab Type</dt>
+                    <dd>
+                      <Badge variant="info">🏷️ {labTypeName}</Badge>
+                    </dd>
+                  </div>
+                )}
                 <div className="flex justify-between border-b border-blue-light pb-2">
                   <dt className="text-gray-500">Desk</dt>
                   <dd>

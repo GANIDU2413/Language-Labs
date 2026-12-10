@@ -1,8 +1,11 @@
 'use client'
 
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
+import { isAllLabTypes } from '@/lib/labTypes'
+import LabTypeSelector from '@/components/admin/LabTypeSelector'
 import Button from '@/components/ui/Button'
 import Input from '@/components/ui/Input'
 import type { ReadingQuestion, VocabularyQuestion } from '@/types'
@@ -95,12 +98,24 @@ export function ReadingForm({
   saving,
   onSave,
   onCancel,
+  labTypes = [],
+  enableLabTypes = false,
 }: {
   initial?: ReadingQuestion
   saving: boolean
   onSave: (q: ReadingQuestion) => void
   onCancel: () => void
+  labTypes?: { id: string; name: string }[]
+  enableLabTypes?: boolean
 }) {
+  const [applyToAll, setApplyToAll] = useState(() =>
+    initial ? isAllLabTypes(initial) : true
+  )
+  const [selectedTypeIds, setSelectedTypeIds] = useState<string[]>(() =>
+    initial && !isAllLabTypes(initial) ? (initial.labTypeIds ?? []) : []
+  )
+  const [labTypeError, setLabTypeError] = useState('')
+
   const {
     register,
     handleSubmit,
@@ -118,6 +133,10 @@ export function ReadingForm({
   })
 
   function submit(data: ReadingFormData) {
+    if (enableLabTypes && !applyToAll && selectedTypeIds.length === 0) {
+      setLabTypeError('Select at least one Lab Type or "All Lab Types".')
+      return
+    }
     onSave({
       id: initial?.id ?? crypto.randomUUID(),
       paragraph: data.paragraph.trim(),
@@ -129,11 +148,30 @@ export function ReadingForm({
           correctIndex: data.correctIndex,
         },
       ],
+      ...(enableLabTypes
+        ? {
+            applyToAllLabTypes: applyToAll,
+            labTypeIds: applyToAll ? [] : selectedTypeIds,
+          }
+        : {}),
     })
   }
 
   return (
     <form onSubmit={handleSubmit(submit)} noValidate className="flex flex-col gap-4">
+      {enableLabTypes && (
+        <LabTypeSelector
+          labTypes={labTypes}
+          applyToAll={applyToAll}
+          selectedIds={selectedTypeIds}
+          onChange={(next) => {
+            setApplyToAll(next.applyToAll)
+            setSelectedTypeIds(next.selectedIds)
+            setLabTypeError('')
+          }}
+          error={labTypeError}
+        />
+      )}
       <div className="flex flex-col gap-1.5">
         <label className="text-sm font-medium text-deep-blue">Paragraph</label>
         <textarea rows={4} {...register('paragraph')} className={textareaClass} />
@@ -177,12 +215,24 @@ export function VocabularyForm({
   saving,
   onSave,
   onCancel,
+  labTypes = [],
+  enableLabTypes = false,
 }: {
   initial?: VocabularyQuestion
   saving: boolean
   onSave: (q: VocabularyQuestion) => void
   onCancel: () => void
+  labTypes?: { id: string; name: string }[]
+  enableLabTypes?: boolean
 }) {
+  const [applyToAll, setApplyToAll] = useState(() =>
+    initial ? isAllLabTypes(initial) : true
+  )
+  const [selectedTypeIds, setSelectedTypeIds] = useState<string[]>(() =>
+    initial && !isAllLabTypes(initial) ? (initial.labTypeIds ?? []) : []
+  )
+  const [labTypeError, setLabTypeError] = useState('')
+
   const {
     register,
     handleSubmit,
@@ -201,17 +251,40 @@ export function VocabularyForm({
   })
 
   function submit(data: VocabularyFormData) {
+    if (enableLabTypes && !applyToAll && selectedTypeIds.length === 0) {
+      setLabTypeError('Select at least one Lab Type or "All Lab Types".')
+      return
+    }
     const correct = data.correctWord.trim()
     onSave({
       id: initial?.id ?? crypto.randomUUID(),
       sentence: data.sentence.trim(),
       correctAnswer: correct,
       options: [correct, data.wrong1.trim(), data.wrong2.trim(), data.wrong3.trim()],
+      ...(enableLabTypes
+        ? {
+            applyToAllLabTypes: applyToAll,
+            labTypeIds: applyToAll ? [] : selectedTypeIds,
+          }
+        : {}),
     })
   }
 
   return (
     <form onSubmit={handleSubmit(submit)} noValidate className="flex flex-col gap-4">
+      {enableLabTypes && (
+        <LabTypeSelector
+          labTypes={labTypes}
+          applyToAll={applyToAll}
+          selectedIds={selectedTypeIds}
+          onChange={(next) => {
+            setApplyToAll(next.applyToAll)
+            setSelectedTypeIds(next.selectedIds)
+            setLabTypeError('')
+          }}
+          error={labTypeError}
+        />
+      )}
       <div className="flex flex-col gap-1.5">
         <label className="text-sm font-medium text-deep-blue">
           Sentence (use ___ for the blank)
