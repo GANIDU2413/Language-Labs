@@ -74,7 +74,7 @@ export async function PATCH(request: Request) {
       }
 
       const cleanEmail = parsed.data.email.toLowerCase()
-      const adminAuth = getStrictAdminAuth()
+      const adminAuth = await getStrictAdminAuth()
 
       try {
         await adminAuth.updateUser(uid, {
@@ -117,7 +117,7 @@ export async function PATCH(request: Request) {
     }
 
     const formatted = formatFullName(parsed.data.firstName, parsed.data.lastName)
-    const adminAuth = getStrictAdminAuth()
+    const adminAuth = await getStrictAdminAuth()
     await adminAuth
       .updateUser(uid, { displayName: formatted.fullName })
       .catch(() => {})

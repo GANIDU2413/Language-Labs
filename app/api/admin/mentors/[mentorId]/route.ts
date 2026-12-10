@@ -20,7 +20,7 @@ const patchMentorSchema = z.object({
 export async function PATCH(request: Request, context: RouteContext) {
   try {
     const { db } = await requireAdminUser(request)
-    const adminAuth = getStrictAdminAuth()
+    const adminAuth = await getStrictAdminAuth()
     const { mentorId } = await context.params
 
     if (!mentorId) {

@@ -1,5 +1,5 @@
 import { getApps, initializeApp, cert, type App } from 'firebase-admin/app'
-import { getAuth, type Auth } from 'firebase-admin/auth'
+import type { Auth } from 'firebase-admin/auth'
 import { getFirestore, type Firestore } from 'firebase-admin/firestore'
 import { getStorage } from 'firebase-admin/storage'
 import { NextResponse } from 'next/server'
@@ -131,10 +131,11 @@ export function getAdminFirestore(): Firestore {
   return getFirestore(getStrictAdminApp())
 }
 
-export function getAdminAuth(): Auth | null {
+export async function getAdminAuth(): Promise<Auth | null> {
   const app = getAdminApp()
   if (!app) return null
   try {
+    const { getAuth } = await import('firebase-admin/auth')
     return getAuth(app)
   } catch (err) {
     console.warn('Firebase Admin Auth unavailable:', err)
@@ -150,7 +151,8 @@ export interface VerifiedSession {
   db: Firestore
 }
 
-export function getStrictAdminAuth(): Auth {
+export async function getStrictAdminAuth(): Promise<Auth> {
+  const { getAuth } = await import('firebase-admin/auth')
   return getAuth(getStrictAdminApp())
 }
 
@@ -162,6 +164,7 @@ export async function verifyRequestUser(
   request: Request
 ): Promise<VerifiedSession> {
   const app = getStrictAdminApp()
+  const { getAuth } = await import('firebase-admin/auth')
   const auth = getAuth(app)
   const db = getFirestore(app)
 
@@ -176,7 +179,8 @@ export async function verifyRequestUser(
   let decoded: { uid: string; email?: string; auth_time?: number }
   try {
     decoded = await auth.verifyIdToken(token)
-  } catch {
+  } catch (err) {
+    console.warn('[API Auth] verifyIdToken failed:', err)
     throw new ServerAuthError('Invalid or expired session token.', 401)
   }
 
@@ -241,15 +245,16 @@ export function serverErrorResponse(err: unknown): NextResponse {
     return NextResponse.json({ error: err.message }, { status: err.status })
   }
   console.error('[API Error]', err)
-  const message =
-    err instanceof Error ? err.message : 'An unexpected server error occurred.'
-  return NextResponse.json({ error: message }, { status: 500 })
+  return NextResponse.json(
+    { error: 'An unexpected server error occurred.' },
+    { status: 500 }
+  )
 }
 
 export async function deleteFirebaseAuthUser(
   uid: string
 ): Promise<{ success: boolean; error?: string }> {
-  const auth = getAdminAuth()
+  const auth = await getAdminAuth()
   if (!auth) {
     return {
       success: false,
@@ -277,7 +282,7 @@ export async function setFirebaseAuthUserDisabled(
   uid: string,
   disabled: boolean
 ): Promise<{ success: boolean; error?: string }> {
-  const auth = getAdminAuth()
+  const auth = await getAdminAuth()
   if (!auth) {
     return {
       success: false,

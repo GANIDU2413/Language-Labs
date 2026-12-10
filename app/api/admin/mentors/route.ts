@@ -46,7 +46,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const { db } = await requireAdminUser(request)
-    const adminAuth = getStrictAdminAuth()
+    const adminAuth = await getStrictAdminAuth()
 
     const body = await request.json().catch(() => ({}))
     const parsed = createMentorSchema.safeParse(body)
